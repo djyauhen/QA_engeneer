@@ -1,3 +1,4 @@
+import sharp from 'sharp';
 import { AppConfig, NANO_GPT_BASE_URL } from '../config';
 import {
   CATEGORY_TIMEOUT_MS,
@@ -9,13 +10,85 @@ import {
 /**
  * One client for every NanoGPT profile. The model id is the catalog id for
  * that profile, not the DeepSeek or the unused NANO_GPT_* thinking models.
- * image_url parts are copied as-is. DeepSeek sends reasoning_effort "low".
+ * jpeg and png image_url parts are copied as-is. webp and gif are re-encoded
+ * to jpeg in the NanoGPT body only; a decode miss leaves that URL unchanged.
+ * DeepSeek sends reasoning_effort "low".
  * Qwen 3.7 Flash, Qwen 3.8 Flash, and MiMo V2.6 Flash only accept none or high,
  * and a rejected level fails every checklist call. Those three get none.
  * GLM 5.3 Flash keeps low: none is rejected. String content wins.
  * Empty content falls back to the JSON object in reasoning. Text parts are joined.
  * enable_thinking is not sent.
  */
+
+/** Turns one image buffer into JPEG bytes. Tests inject a stub so they need no real webp. */
+export type NanoImageDecoder = (bytes: Buffer) => Buffer | Promise<Buffer>;
+
+const WEBP_OR_GIF_DATA = /^data:image\/(webp|gif);base64,([A-Za-z0-9+/=]*)$/i;
+
+function sharpNanoJpeg(bytes: Buffer): Promise<Buffer> {
+  return sharp(bytes).jpeg().toBuffer();
+}
+
+/**
+ * Copy of the chat messages for the NanoGPT POST. jpeg and png stay.
+ * webp and gif become data:image/jpeg when the decoder accepts the bytes.
+ * One bad buffer stays as sent and does not reject the rest.
+ */
+export async function rewriteNanoGptImageUrls(
+  messages: DeepSeekChatRequest['messages'],
+  decode: NanoImageDecoder = sharpNanoJpeg,
+): Promise<DeepSeekChatRequest['messages']> {
+  const rewritten: DeepSeekChatRequest['messages'] = [];
+  for (const message of messages) {
+    rewritten.push(await rewriteMessageImages(message, decode));
+  }
+  return rewritten;
+}
+
+async function rewriteMessageImages<T>(message: T, decode: NanoImageDecoder): Promise<T> {
+  if (!message || typeof message !== 'object') return message;
+  const content = (message as { content?: unknown }).content;
+  if (!Array.isArray(content)) return message;
+  let changed = false;
+  const parts: unknown[] = [];
+  for (const part of content) {
+    const url = imageUrlOf(part);
+    if (url == null) {
+      parts.push(part);
+      continue;
+    }
+    const next = await jpegDataUrl(url, decode);
+    if (next === url) {
+      parts.push(part);
+      continue;
+    }
+    changed = true;
+    const image = part as { image_url: { url: string } };
+    parts.push({ ...image, image_url: { ...image.image_url, url: next } });
+  }
+  if (!changed) return message;
+  return { ...(message as object), content: parts } as T;
+}
+
+function imageUrlOf(part: unknown): string | null {
+  if (!part || typeof part !== 'object') return null;
+  const typed = part as { type?: unknown; image_url?: { url?: unknown } };
+  if (typed.type !== 'image_url') return null;
+  const url = typed.image_url?.url;
+  return typeof url === 'string' ? url : null;
+}
+
+async function jpegDataUrl(url: string, decode: NanoImageDecoder): Promise<string> {
+  const match = WEBP_OR_GIF_DATA.exec(url);
+  if (!match) return url;
+  try {
+    const jpeg = await decode(Buffer.from(match[2], 'base64'));
+    if (!Buffer.isBuffer(jpeg) || jpeg.length === 0) return url;
+    return `data:image/jpeg;base64,${jpeg.toString('base64')}`;
+  } catch {
+    return url;
+  }
+}
 
 /** These catalog ids reject reasoning_effort "low" with HTTP 400. */
 const REASONING_NONE_OR_HIGH = new Set([
@@ -60,11 +133,18 @@ function nanoReasoningEffort(
 export class NanoGptAiClient extends DeepSeekAiClient {
   private readonly http: typeof fetch;
   private readonly nanoModel: string;
+  private readonly decodeImage: NanoImageDecoder;
 
-  constructor(config: AppConfig, model: string, fetchImpl: typeof fetch = globalThis.fetch) {
+  constructor(
+    config: AppConfig,
+    model: string,
+    fetchImpl: typeof fetch = globalThis.fetch,
+    decodeImage: NanoImageDecoder = sharpNanoJpeg,
+  ) {
     super(sdkConfig(config), fetchImpl);
     this.http = fetchImpl;
     this.nanoModel = model;
+    this.decodeImage = decodeImage;
   }
 
   protected model(): string {
@@ -78,7 +158,8 @@ export class NanoGptAiClient extends DeepSeekAiClient {
   protected async complete(
     request: DeepSeekChatRequest,
   ): Promise<{ content: string; usage: Record<string, unknown> | null }> {
-    const payload = nanoGptChatBody(request, this.nanoModel);
+    const messages = await rewriteNanoGptImageUrls(request.messages, this.decodeImage);
+    const payload = nanoGptChatBody({ ...request, messages }, this.nanoModel);
     const base = (this.config.nanoGptBaseUrl || NANO_GPT_BASE_URL).replace(/\/$/, '');
     const response = await this.http(`${base}/chat/completions`, {
       method: 'POST',
