@@ -20,7 +20,8 @@
     "pg": "^8.13.1",
     "puppeteer-core": "^25.14.0",
     "reflect-metadata": "^0.2.2",
-    "rxjs": "^7.8.1"
+    "rxjs": "^7.8.1",
+    "sharp": "^0.35.6"
   },
   "devDependencies": {
     "@nestjs/testing": "^10.4.15",
