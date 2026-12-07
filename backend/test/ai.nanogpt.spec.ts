@@ -92,7 +92,7 @@ describe('NanoGPT chat body', () => {
       reasoning_effort?: string;
     };
     assertNanoBody(vision, MODEL);
-    expect(vision.reasoning_effort).toBe('low');
+    expect(vision.reasoning_effort).toBe('none');
     const system = vision.messages.find((message) => message.role === 'system');
     expect(String(system?.content)).toContain('Проверь кадр.');
     expect(String(system?.content).toLowerCase()).toContain('json');
