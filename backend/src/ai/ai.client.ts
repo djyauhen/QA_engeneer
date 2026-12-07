@@ -417,7 +417,19 @@ function aiFailureLabel(error: unknown): string {
   if (!error || typeof error !== 'object') return name;
   const status =
     'status' in error && typeof error.status === 'number' ? ` HTTP ${error.status}` : '';
-  return `${name}${status}${safeCode(error)}${safeLogHint(error)}`;
+  return `${name}${status}${safeCode(error)}${safeParam(error)}${safeApiMessage(error)}${safeLogHint(error)}`;
+}
+
+function safeParam(error: object): string {
+  if (!('param' in error) || typeof error.param !== 'string') return '';
+  return /^[A-Za-z0-9_.-]{1,64}$/.test(error.param) ? ` ${error.param}` : '';
+}
+
+function safeApiMessage(error: object): string {
+  if (!('apiMessage' in error) || typeof error.apiMessage !== 'string') return '';
+  const text = error.apiMessage.replace(/[\u0000-\u001F\u007F]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 160);
+  if (!text || text.includes('Bearer') || text.includes('data:image') || text.includes('sk-')) return '';
+  return ` ${text}`;
 }
 
 /** Exit code and one already-sanitized stderr line. Anything else stays out of the log. */
