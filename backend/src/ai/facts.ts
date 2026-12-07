@@ -1,3 +1,5 @@
+import { NANO_GPT_PROFILES } from './ai-profile';
+
 export interface PersonFact {
   name: string;
   source: string;
@@ -351,19 +353,21 @@ const SEARCH_TEXT_LIMIT = 128;
 const SEARCH_COUNT = 8;
 const SEARCH_TIMEOUT_MS = 10_000;
 
-/** Biography search stays on DeepSeek for every check profile, including Grok Build. */
+/** Biography search stays on DeepSeek for DeepSeek, Grok, and every NanoGPT profile. */
 export function biographySearch(config: { aiBaseUrl: string; aiApiKey: string }): { baseUrl: string; apiKey: string } {
   const baseUrl = config.aiBaseUrl.trim() || 'https://api.deepseek.com';
   return { baseUrl: baseUrl.replace(/\/$/, ''), apiKey: config.aiApiKey };
 }
 
-/** Null when the DeepSeek key is not in use. The profile does not switch the host. */
+const BIOGRAPHY_SEARCH_PROFILES = new Set<string>(['deepseek', 'grok', ...NANO_GPT_PROFILES.map((item) => item.id)]);
+
+/** Null when the DeepSeek key is not in use. Qwen stays out. The profile does not switch the host. */
 export function factSearchForCheck(
   config: { aiMode: 'stub' | 'real'; aiBaseUrl: string; aiApiKey: string },
   profile: { id: string },
 ): { baseUrl: string; apiKey: string } | null {
   if (config.aiMode !== 'real') return null;
-  if (profile.id !== 'deepseek' && profile.id !== 'grok') return null;
+  if (!BIOGRAPHY_SEARCH_PROFILES.has(profile.id)) return null;
   return biographySearch(config);
 }
 

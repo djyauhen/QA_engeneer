@@ -9,8 +9,10 @@ import {
   GrokProbe,
   grokSessionPresent,
   listAiProfiles,
+  NANO_GPT_PROFILES,
   profileFromSnapshot,
 } from '../src/ai/ai-profile';
+import { factSearchForCheck } from '../src/ai/facts';
 import { readDevicePrompt } from '../src/ai/grok.login';
 import { recordFromSnapshot } from '../src/checks/snapshot';
 import {
@@ -189,6 +191,64 @@ describe('ai profile choice', () => {
     expect(profileFromSnapshot({ ai_profile: { id: 'qwen', label: '   ' } })).toEqual({
       id: 'qwen',
       label: 'Qwen 3.7 Plus',
+    });
+  });
+
+  it('lists five NanoGPT profiles when the key is set and restores each id', () => {
+    const nano = NANO_GPT_PROFILES.map(({ id, label }) => ({ id, label }));
+    const hidden = { command: false, session: false };
+    expect(
+      listAiProfiles({ aiMode: 'stub', aiApiKey: '', grokModel: 'grok-4.7', nanoGptApiKey: 'nano-test-key' }, hidden),
+    ).toEqual(nano);
+    expect(listAiProfiles({ aiMode: 'stub', aiApiKey: '', grokModel: 'grok-4.7' }, hidden)).toEqual([]);
+    expect(listAiProfiles({ aiMode: 'stub', aiApiKey: '', grokModel: 'grok-4.7', nanoGptApiKey: '  ' }, hidden)).toEqual(
+      [],
+    );
+    expect(
+      listAiProfiles(
+        {
+          aiMode: 'real',
+          aiApiKey: 'live-key',
+          grokModel: 'grok-4.7',
+          qwenApiKey: 'qwen-test-key',
+          nanoGptApiKey: 'nano-test-key',
+        },
+        { command: true, session: true },
+      ),
+    ).toEqual([
+      { id: 'deepseek', label: 'DeepSeek' },
+      { id: 'grok', label: 'Grok 4.7' },
+      { id: 'qwen', label: 'Qwen 3.7 Plus' },
+      ...nano,
+    ]);
+    expect(NANO_GPT_PROFILES.map((item) => item.model)).toEqual([
+      'qwen/qwen3.7-flash',
+      'z-ai/glm-5.3-flash',
+      'xiaomi/mimo-v2.6-flash',
+      'deepseek/deepseek-v4.1-flash',
+      'qwen/qwen3.8-flash',
+    ]);
+    const search = {
+      aiMode: 'real' as const,
+      aiBaseUrl: 'https://api.deepseek.com/',
+      aiApiKey: 'deepseek-search-key',
+    };
+    for (const item of nano) {
+      expect(profileFromSnapshot({ ai_profile: { id: item.id, label: '' } })).toEqual(item);
+      expect(profileFromSnapshot({ ai_profile: { id: item.id, label: '  Своя подпись  ' } })).toEqual({
+        id: item.id,
+        label: 'Своя подпись',
+      });
+      expect(factSearchForCheck(search, { id: item.id })).toEqual({
+        baseUrl: 'https://api.deepseek.com',
+        apiKey: 'deepseek-search-key',
+      });
+      expect(factSearchForCheck({ ...search, aiMode: 'stub' }, { id: item.id })).toBeNull();
+    }
+    expect(factSearchForCheck(search, { id: 'qwen' })).toBeNull();
+    expect(profileFromSnapshot({ ai_profile: { id: 'not-a-profile', label: 'Other' } })).toEqual({
+      id: 'deepseek',
+      label: 'DeepSeek',
     });
   });
 });
