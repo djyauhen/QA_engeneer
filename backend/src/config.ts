@@ -35,6 +35,12 @@ export interface AppConfig {
   aiVisionModel: string;
   /** Grok Build slug for both text and frames. GROK_MODEL overrides the default grok-4.7. */
   grokModel: string;
+  /** Qwen Cloud key. Empty hides the Qwen profile. Never copied from the DeepSeek key. */
+  qwenApiKey: string;
+  /** OpenAI-compatible root, without /chat/completions. */
+  qwenBaseUrl: string;
+  /** One id for text and frames. QWEN_MODEL overrides qwen3.7-plus. */
+  qwenModel: string;
   lighthouseMode: 'stub' | 'real';
   lighthouseChromePath: string;
   lighthouseNoSandbox: boolean;
@@ -53,7 +59,7 @@ export interface SessionUser {
 }
 
 export function secretList(config: AppConfig): string[] {
-  return [config.aioToken, config.tlPassword, config.tlLogin, config.aiApiKey, config.databaseUrl, config.aioTenantId, config.fingerprintKey].filter(
+  return [config.aioToken, config.tlPassword, config.tlLogin, config.aiApiKey, config.qwenApiKey, config.databaseUrl, config.aioTenantId, config.fingerprintKey].filter(
     (value) => typeof value === 'string' && value.length >= 8,
   );
 }
@@ -129,6 +135,12 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
     aiModel: unwrapEnv(env.AI_MODEL) || 'deepseek-v4-pro',
     aiVisionModel: unwrapEnv(env.AI_VISION_MODEL) || 'deepseek-flash',
     grokModel: unwrapEnv(env.GROK_MODEL) || 'grok-4.7',
+    qwenApiKey: unwrapEnv(env.QWEN_API_KEY),
+    qwenBaseUrl: (unwrapEnv(env.QWEN_API_BASE) || 'https://us-east-1.maas.qwencloudapi.com/compatible-mode/v1').replace(
+      /\/$/,
+      '',
+    ),
+    qwenModel: unwrapEnv(env.QWEN_MODEL) || 'qwen3.7-plus',
     lighthouseMode: env.LIGHTHOUSE_MODE === 'real' ? 'real' : 'stub',
     lighthouseChromePath: lighthouseChromePath || visualChromePath || chromePath,
     lighthouseNoSandbox: env.LIGHTHOUSE_NO_SANDBOX === '1',

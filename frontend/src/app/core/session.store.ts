@@ -1,9 +1,15 @@
 import { Injectable, signal } from '@angular/core';
 import { Role } from './models';
-
-const ID_KEY = 'qa.session';
-const LOGIN_KEY = 'qa.login';
-const CHECK_KEY = 'qa.check';
+import {
+  parseStoredRole,
+  readBrowserStorage,
+  removeBrowserStorage,
+  SESSION_CHECK_KEY,
+  SESSION_ID_KEY,
+  SESSION_LOGIN_KEY,
+  SESSION_ROLE_KEY,
+  writeBrowserStorage,
+} from './session-persist';
 
 @Injectable({ providedIn: 'root' })
 export class SessionStore {
@@ -13,26 +19,43 @@ export class SessionStore {
   readonly lastCheckId = signal<string | null>(null);
 
   constructor() {
-    this.sessionId.set(readStorage(ID_KEY));
-    this.login.set(readStorage(LOGIN_KEY));
-    this.lastCheckId.set(readStorage(CHECK_KEY));
+    this.reloadFromStorage();
+  }
+
+  /**
+   * Fill empty in-memory session from this tab's sessionStorage.
+   * A duplicated tab receives a copy; it can land a moment after the first read.
+   */
+  reloadFromStorage(): void {
+    if (!this.sessionId()) {
+      const sessionId = readBrowserStorage(SESSION_ID_KEY);
+      this.sessionId.set(sessionId);
+      this.login.set(readBrowserStorage(SESSION_LOGIN_KEY));
+      this.lastCheckId.set(readBrowserStorage(SESSION_CHECK_KEY));
+      this.role.set(parseStoredRole(sessionId, readBrowserStorage(SESSION_ROLE_KEY)));
+      return;
+    }
+    if (!this.role()) {
+      this.role.set(parseStoredRole(this.sessionId(), readBrowserStorage(SESSION_ROLE_KEY)));
+    }
   }
 
   establish(sessionId: string, role: Role, login: string): void {
     this.sessionId.set(sessionId);
-    this.role.set(role);
     this.login.set(login);
-    writeStorage(ID_KEY, sessionId);
-    writeStorage(LOGIN_KEY, login);
+    this.setRole(role);
+    writeBrowserStorage(SESSION_ID_KEY, sessionId);
+    writeBrowserStorage(SESSION_LOGIN_KEY, login);
   }
 
   setRole(role: Role): void {
     this.role.set(role);
+    writeBrowserStorage(SESSION_ROLE_KEY, role);
   }
 
   rememberCheck(checkId: string): void {
     this.lastCheckId.set(checkId);
-    writeStorage(CHECK_KEY, checkId);
+    writeBrowserStorage(SESSION_CHECK_KEY, checkId);
   }
 
   clear(): void {
@@ -40,32 +63,9 @@ export class SessionStore {
     this.sessionId.set(null);
     this.login.set(null);
     this.lastCheckId.set(null);
-    removeStorage(ID_KEY);
-    removeStorage(LOGIN_KEY);
-    removeStorage(CHECK_KEY);
-  }
-}
-
-function readStorage(key: string): string | null {
-  try {
-    return sessionStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
-
-function writeStorage(key: string, value: string): void {
-  try {
-    sessionStorage.setItem(key, value);
-  } catch {
-    /* Session still lives in memory for this tab. */
-  }
-}
-
-function removeStorage(key: string): void {
-  try {
-    sessionStorage.removeItem(key);
-  } catch {
-    /* ignore */
+    removeBrowserStorage(SESSION_ID_KEY);
+    removeBrowserStorage(SESSION_LOGIN_KEY);
+    removeBrowserStorage(SESSION_CHECK_KEY);
+    removeBrowserStorage(SESSION_ROLE_KEY);
   }
 }

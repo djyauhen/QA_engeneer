@@ -16,6 +16,8 @@ import {
   standSandbox,
 } from './format.ts';
 import { ACCESS_DENIED } from './models.ts';
+import { AI_PROFILE_STORAGE_KEY, pickAiProfileId } from './ai-profile.ts';
+import { parseStoredRole, restoreDuplicatedLocation } from './session-persist.ts';
 
 describe('shouldPoll', () => {
   it('keeps polling when a non-report step failed and the report is still pending', () => {
@@ -268,6 +270,54 @@ describe('openLandingPreview', () => {
       },
     );
     assert.deepEqual(events, [['open', 'https://stand.example/preview', 'qa-landing-preview', features]]);
+  });
+});
+
+describe('pickAiProfileId', () => {
+  const available = ['deepseek', 'gpt', 'claude'];
+
+  it('keeps a current id that is still listed and ignores storage', () => {
+    assert.equal(pickAiProfileId('deepseek', 'gpt', available), 'gpt');
+    assert.equal(pickAiProfileId('gone', 'claude', available), 'claude');
+  });
+
+  it('restores a saved id when the select has not chosen yet', () => {
+    assert.equal(pickAiProfileId('claude', '', available), 'claude');
+  });
+
+  it('falls back to deepseek when the saved id is missing or empty', () => {
+    assert.equal(pickAiProfileId('missing', '', available), 'deepseek');
+    assert.equal(pickAiProfileId('', '', available), 'deepseek');
+  });
+
+  it('uses the first profile when deepseek is absent', () => {
+    assert.equal(pickAiProfileId('missing', '', ['gpt', 'claude']), 'gpt');
+    assert.equal(pickAiProfileId('', '', []), '');
+  });
+
+  it('stores the preference under qa.ai-profile', () => {
+    assert.equal(AI_PROFILE_STORAGE_KEY, 'qa.ai-profile');
+  });
+});
+
+describe('duplicated tab session', () => {
+  it('keeps a stored role only when the session id was copied too', () => {
+    assert.equal(parseStoredRole('abc', 'ТЛ'), 'ТЛ');
+    assert.equal(parseStoredRole('abc', 'QA'), 'QA');
+    assert.equal(parseStoredRole(null, 'ТЛ'), null);
+    assert.equal(parseStoredRole('', 'QA'), null);
+    assert.equal(parseStoredRole('abc', 'admin'), null);
+  });
+
+  it('returns to the duplicated url when startup left login or launch', () => {
+    assert.equal(restoreDuplicatedLocation('/login', '/reports/1'), '/reports/1');
+    assert.equal(restoreDuplicatedLocation('/launch', '/checks/abc?x=1'), '/checks/abc?x=1');
+    assert.equal(restoreDuplicatedLocation('/', '/users'), '/users');
+    assert.equal(restoreDuplicatedLocation('/launch', '/launch'), null);
+    assert.equal(restoreDuplicatedLocation('/reports/1', '/reports/1'), null);
+    assert.equal(restoreDuplicatedLocation('/login', '/login'), null);
+    assert.equal(restoreDuplicatedLocation('/login', '/'), null);
+    assert.equal(restoreDuplicatedLocation('/reports/1', '/checks/9'), null);
   });
 });
 

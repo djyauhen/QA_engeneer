@@ -16,6 +16,18 @@ import { SessionStore } from '../core/session.store';
     } @else if (error()) {
       <p class="alert error" role="alert">{{ error() }}</p>
     } @else if (report(); as current) {
+      @if (current.ai_profile; as profile) {
+        <dl class="facts">
+          <div>
+            <dt>Модель</dt>
+            <dd>{{ profile.label }}</dd>
+          </div>
+          <div>
+            <dt>Профиль</dt>
+            <dd class="mono">{{ profile.id }}</dd>
+          </div>
+        </dl>
+      }
       @if (current.ai_requests; as trace) {
         @for (call of trace.calls; track $index) {
           <section class="block">

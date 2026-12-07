@@ -1,6 +1,7 @@
 import { Component, computed, inject, signal } from '@angular/core';
 import { Router } from '@angular/router';
 import { HttpErrorResponse } from '@angular/common/http';
+import { pickAiProfileId, readSavedAiProfile, writeSavedAiProfile } from '../core/ai-profile';
 import { ApiService } from '../core/api.service';
 import { catalogSourceLine, normalizeCatalogQuery } from '../core/catalog-query';
 import { errorCode, errorText } from '../core/http-error';
@@ -303,7 +304,9 @@ export class LaunchComponent {
 
   onProfile(event: Event): void {
     const value = inputValue(event);
-    if (this.profiles().some((item) => item.id === value)) this.profileId.set(value);
+    if (!this.profiles().some((item) => item.id === value)) return;
+    this.profileId.set(value);
+    writeSavedAiProfile(value);
   }
 
   onHumanId(event: Event): void {
@@ -405,13 +408,9 @@ export class LaunchComponent {
 
   private applyProfiles(items: AiProfileChoice[]): void {
     this.profiles.set(items);
-    const current = this.profileId();
-    if (items.some((item) => item.id === current)) {
-      this.profilesLoaded.set(true);
-      return;
-    }
-    const deepseek = items.find((item) => item.id === 'deepseek');
-    this.profileId.set(deepseek?.id ?? items[0]?.id ?? '');
+    const ids = items.map((item) => item.id);
+    const next = pickAiProfileId(readSavedAiProfile(), this.profileId(), ids);
+    if (next !== this.profileId()) this.profileId.set(next);
     this.profilesLoaded.set(true);
   }
 

@@ -6,6 +6,7 @@ import { GrokLoginSpawn, GrokSpawn, spawnGrok, spawnGrokLogin } from './grok.spa
 
 export const DEFAULT_GROK_MODEL = 'grok-4.7';
 export const DEEPSEEK_PROFILE: AiProfileRef = { id: 'deepseek', label: 'DeepSeek' };
+export const QWEN_PROFILE: AiProfileRef = { id: 'qwen', label: 'Qwen 3.7 Plus' };
 
 export const GROK_PROBE = 'GROK_PROBE';
 
@@ -23,12 +24,13 @@ export function grokLabel(slug: string): string {
 }
 
 export function listAiProfiles(
-  config: { aiMode: 'stub' | 'real'; aiApiKey: string; grokModel: string },
+  config: { aiMode: 'stub' | 'real'; aiApiKey: string; grokModel: string; qwenApiKey?: string },
   probe: { command: boolean; session: boolean },
 ): AiProfileRef[] {
   const profiles: AiProfileRef[] = [];
   if (config.aiMode === 'real' && config.aiApiKey.trim()) profiles.push(DEEPSEEK_PROFILE);
   if (probe.command && probe.session) profiles.push({ id: 'grok', label: grokLabel(config.grokModel) });
+  if ((config.qwenApiKey ?? '').trim()) profiles.push(QWEN_PROFILE);
   return profiles;
 }
 
@@ -46,10 +48,15 @@ export function chooseAiProfile(requested: string | undefined, available: readon
 
 export function profileFromSnapshot(snapshot: { ai_profile?: { id?: unknown; label?: unknown } | null }): AiProfileRef {
   const raw = snapshot.ai_profile;
-  if (!raw || (raw.id !== 'deepseek' && raw.id !== 'grok')) return DEEPSEEK_PROFILE;
+  if (!raw || (raw.id !== 'deepseek' && raw.id !== 'grok' && raw.id !== 'qwen')) return DEEPSEEK_PROFILE;
+  const id = raw.id;
   const label = typeof raw.label === 'string' ? raw.label.trim() : '';
-  if (!label) return raw.id === 'grok' ? { id: 'grok', label: grokLabel(DEFAULT_GROK_MODEL) } : DEEPSEEK_PROFILE;
-  return { id: raw.id, label };
+  if (!label) {
+    if (id === 'grok') return { id: 'grok', label: grokLabel(DEFAULT_GROK_MODEL) };
+    if (id === 'qwen') return QWEN_PROFILE;
+    return DEEPSEEK_PROFILE;
+  }
+  return { id, label };
 }
 
 export function grokHome(env: NodeJS.ProcessEnv = process.env, homedir: string = os.homedir()): string {
