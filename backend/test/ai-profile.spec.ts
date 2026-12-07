@@ -105,6 +105,37 @@ describe('ai profile choice', () => {
     expect(chooseAiProfile('grok', [both[0]])).toBeNull();
     expect(loadConfig(required).grokModel).toBe('grok-4.7');
     expect(loadConfig({ ...required, GROK_MODEL: ' grok-4.7 ' }).grokModel).toBe('grok-4.7');
+    const qwen = loadConfig({
+      ...required,
+      QWEN_API_KEY: ' "qwen-test-key" ',
+      QWEN_API_BASE: ' https://us-east-1.maas.qwencloudapi.com/compatible-mode/v1/ ',
+      QWEN_MODEL: ' qwen3.7-plus ',
+    });
+    expect(qwen.qwenApiKey).toBe('qwen-test-key');
+    expect(qwen.qwenBaseUrl).toBe('https://us-east-1.maas.qwencloudapi.com/compatible-mode/v1');
+    expect(qwen.qwenModel).toBe('qwen3.7-plus');
+    expect(qwen.aiApiKey).toBe('');
+    expect(loadConfig(required).qwenApiKey).toBe('');
+    expect(
+      listAiProfiles(
+        { aiMode: 'stub', aiApiKey: '', grokModel: 'grok-4.7', qwenApiKey: 'qwen-test-key' },
+        { command: false, session: false },
+      ),
+    ).toEqual([{ id: 'qwen', label: 'Qwen 3.7 Plus' }]);
+    expect(
+      listAiProfiles(
+        { aiMode: 'real', aiApiKey: 'live-key', grokModel: 'grok-4.7', qwenApiKey: 'qwen-test-key' },
+        { command: false, session: false },
+      ),
+    ).toEqual([
+      { id: 'deepseek', label: 'DeepSeek' },
+      { id: 'qwen', label: 'Qwen 3.7 Plus' },
+    ]);
+    expect(chooseAiProfile('qwen', [{ id: 'qwen', label: 'Qwen 3.7 Plus' }])).toEqual({
+      id: 'qwen',
+      label: 'Qwen 3.7 Plus',
+    });
+    expect(chooseAiProfile('qwen', [{ id: 'deepseek', label: 'DeepSeek' }])).toBeNull();
     const bare = loadConfig(required);
     expect('xaiApiKey' in bare).toBe(false);
     expect('grokApiKey' in bare).toBe(false);
@@ -120,6 +151,18 @@ describe('ai profile choice', () => {
       ai_profile: { id: 'grok', label: 'Grok 4.7' },
     });
     expect(kept.aiProfile).toEqual({ id: 'grok', label: 'Grok 4.7' });
+    const qwen = recordFromSnapshot('qwen-check', {
+      ...emptySnapshot(),
+      ai_profile: { id: 'qwen', label: 'Qwen 3.7 Plus' },
+    });
+    expect(qwen.aiProfile).toEqual({ id: 'qwen', label: 'Qwen 3.7 Plus' });
+    expect(profileFromSnapshot({ ai_profile: { id: 'qwen', label: '  Qwen сохранённый  ' } }).label).toBe(
+      'Qwen сохранённый',
+    );
+    expect(profileFromSnapshot({ ai_profile: { id: 'qwen', label: '   ' } })).toEqual({
+      id: 'qwen',
+      label: 'Qwen 3.7 Plus',
+    });
   });
 });
 

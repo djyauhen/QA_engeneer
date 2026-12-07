@@ -25,7 +25,14 @@ export const sessionInterceptor: HttpInterceptorFn = (req, next) => {
   const headers = sessionId ? req.headers.set('X-Session-Id', sessionId) : req.headers;
   return next(req.clone({ headers, withCredentials: true })).pipe(
     catchError((error: unknown) => {
-      if (error instanceof HttpErrorResponse && error.status === 401 && !isSessionLogin(req.method, req.url)) {
+      // Only a rejected id is a logout. A 401 without one must not wipe a session
+      // that a duplicated tab copies into sessionStorage a moment later.
+      if (
+        sessionId &&
+        error instanceof HttpErrorResponse &&
+        error.status === 401 &&
+        !isSessionLogin(req.method, req.url)
+      ) {
         session.clear();
         applyRoutes(null);
         const path = router.url.split(/[?#]/)[0];

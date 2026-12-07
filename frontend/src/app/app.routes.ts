@@ -1,6 +1,7 @@
 import { Routes } from '@angular/router';
 import { authGuard, tlGuard } from './core/guards';
 import { ROLE_TL, Role } from './core/models';
+import { storedRole } from './core/session-persist';
 import { ShellComponent } from './layout/shell.component';
 import { CompareComponent } from './pages/compare.component';
 import { LaunchComponent } from './pages/launch.component';
@@ -61,4 +62,6 @@ export function buildRoutes(role: Role | null): Routes {
   ];
 }
 
-export const routes: Routes = buildRoutes(null);
+// Copied sessionStorage is readable at startup. Building routes from it keeps a duplicated
+// TL page (for example /users) from falling through `**` into /login.
+export const routes: Routes = buildRoutes(storedRole());

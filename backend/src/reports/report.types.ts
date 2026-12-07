@@ -57,7 +57,7 @@ export interface AiMeta {
 }
 
 export interface AiProfileRef {
-  id: 'deepseek' | 'grok';
+  id: 'deepseek' | 'grok' | 'qwen';
   label: string;
 }
 
