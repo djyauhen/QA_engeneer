@@ -3,8 +3,9 @@ import fs from 'fs';
 import path from 'path';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { AiCallError, AiClient, completeFindings } from '../ai/ai.client';
-import { GROK_PROBE, GrokProbe } from '../ai/ai-profile';
+import { GROK_PROBE, GrokProbe, nanoGptProfile } from '../ai/ai-profile';
 import { GrokBuildAiClient } from '../ai/grok.client';
+import { NanoGptAiClient } from '../ai/nanogpt.client';
 import { QwenAiClient } from '../ai/qwen.client';
 import { AiMaterials, buildAiMaterials, pageTextForAi, readLandingIndexHtml } from '../ai/materials';
 import { factSearchForCheck, loadFactSheet } from '../ai/facts';
@@ -371,7 +372,10 @@ export class CheckOrchestrator {
     }
     const outlet = materials ? matchOutlet(`${check.card.name}\n${materials.pageText}`) : null;
     const modelBrowser =
-      this.config.aiMode === 'real' || check.aiProfile.id === 'grok' || check.aiProfile.id === 'qwen';
+      this.config.aiMode === 'real' ||
+      check.aiProfile.id === 'grok' ||
+      check.aiProfile.id === 'qwen' ||
+      nanoGptProfile(check.aiProfile.id) != null;
     const chromePath = modelBrowser ? resolveChromeExecutable(this.config.visualChromePath) : '';
     const search = factSearchForCheck(this.config, check.aiProfile);
     const factsPromise = search
@@ -543,6 +547,8 @@ export class CheckOrchestrator {
       return new GrokBuildAiClient(this.config, this.grokProbe.spawn, () => this.grokProbe.command());
     }
     if (check.aiProfile.id === 'qwen') return new QwenAiClient(this.config);
+    const nano = nanoGptProfile(check.aiProfile.id);
+    if (nano) return new NanoGptAiClient(this.config, nano.model);
     return this.ai;
   }
 

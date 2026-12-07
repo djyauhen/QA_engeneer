@@ -57,7 +57,15 @@ export interface AiMeta {
 }
 
 export interface AiProfileRef {
-  id: 'deepseek' | 'grok' | 'qwen';
+  id:
+    | 'deepseek'
+    | 'grok'
+    | 'qwen'
+    | 'qwen37-flash'
+    | 'glm-53-flash'
+    | 'mimo-v26-flash'
+    | 'deepseek-v41-flash'
+    | 'qwen38-flash';
   label: string;
 }
 

@@ -8,7 +8,7 @@ import { disabledGrokProbe, GROK_PROBE } from '../src/ai/ai-profile';
 import { AiClient } from '../src/ai/ai.client';
 import { AioClient } from '../src/aio/aio.client';
 import { AppModule } from '../src/app.module';
-import { AppConfig } from '../src/config';
+import { AppConfig, NANO_GPT_BASE_URL, NANO_GPT_GROK_MODEL, NANO_GPT_QWEN_MODEL } from '../src/config';
 import { configureApp } from '../src/configure-app';
 import { LighthouseRunner } from '../src/lighthouse/lighthouse';
 import { Runtime } from '../src/runtime.module';
@@ -65,6 +65,10 @@ export async function createTestApp(options?: {
     qwenApiKey: '',
     qwenBaseUrl: 'https://us-east-1.maas.qwencloudapi.com/compatible-mode/v1',
     qwenModel: 'qwen3.7-plus',
+    nanoGptApiKey: '',
+    nanoGptBaseUrl: NANO_GPT_BASE_URL,
+    nanoGptQwenModel: NANO_GPT_QWEN_MODEL,
+    nanoGptGrokModel: NANO_GPT_GROK_MODEL,
     lighthouseMode: 'stub',
     lighthouseChromePath: '',
     lighthouseNoSandbox: false,

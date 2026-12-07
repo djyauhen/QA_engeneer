@@ -8,6 +8,21 @@ export const DEFAULT_GROK_MODEL = 'grok-4.7';
 export const DEEPSEEK_PROFILE: AiProfileRef = { id: 'deepseek', label: 'DeepSeek' };
 export const QWEN_PROFILE: AiProfileRef = { id: 'qwen', label: 'Qwen 3.7 Plus' };
 
+/** Selectable NanoGPT profiles. Model ids are fixed here, not read from env. */
+export const NANO_GPT_PROFILES = [
+  { id: 'qwen37-flash', label: 'Qwen 3.7 Flash', model: 'qwen/qwen3.7-flash' },
+  { id: 'glm-53-flash', label: 'GLM 5.3 Flash', model: 'z-ai/glm-5.3-flash' },
+  { id: 'mimo-v26-flash', label: 'MiMo V2.6 Flash', model: 'xiaomi/mimo-v2.6-flash' },
+  { id: 'deepseek-v41-flash', label: 'DeepSeek V4.1 Flash', model: 'deepseek/deepseek-v4.1-flash' },
+  { id: 'qwen38-flash', label: 'Qwen 3.8 Flash', model: 'qwen/qwen3.8-flash' },
+] as const;
+
+export type NanoGptProfile = (typeof NANO_GPT_PROFILES)[number];
+
+export function nanoGptProfile(id: string): NanoGptProfile | undefined {
+  return NANO_GPT_PROFILES.find((item) => item.id === id);
+}
+
 export const GROK_PROBE = 'GROK_PROBE';
 
 export interface GrokProbe {
@@ -24,13 +39,22 @@ export function grokLabel(slug: string): string {
 }
 
 export function listAiProfiles(
-  config: { aiMode: 'stub' | 'real'; aiApiKey: string; grokModel: string; qwenApiKey?: string },
+  config: {
+    aiMode: 'stub' | 'real';
+    aiApiKey: string;
+    grokModel: string;
+    qwenApiKey?: string;
+    nanoGptApiKey?: string;
+  },
   probe: { command: boolean; session: boolean },
 ): AiProfileRef[] {
   const profiles: AiProfileRef[] = [];
   if (config.aiMode === 'real' && config.aiApiKey.trim()) profiles.push(DEEPSEEK_PROFILE);
   if (probe.command && probe.session) profiles.push({ id: 'grok', label: grokLabel(config.grokModel) });
   if ((config.qwenApiKey ?? '').trim()) profiles.push(QWEN_PROFILE);
+  if ((config.nanoGptApiKey ?? '').trim()) {
+    for (const item of NANO_GPT_PROFILES) profiles.push({ id: item.id, label: item.label });
+  }
   return profiles;
 }
 
@@ -48,15 +72,14 @@ export function chooseAiProfile(requested: string | undefined, available: readon
 
 export function profileFromSnapshot(snapshot: { ai_profile?: { id?: unknown; label?: unknown } | null }): AiProfileRef {
   const raw = snapshot.ai_profile;
-  if (!raw || (raw.id !== 'deepseek' && raw.id !== 'grok' && raw.id !== 'qwen')) return DEEPSEEK_PROFILE;
-  const id = raw.id;
-  const label = typeof raw.label === 'string' ? raw.label.trim() : '';
-  if (!label) {
-    if (id === 'grok') return { id: 'grok', label: grokLabel(DEFAULT_GROK_MODEL) };
-    if (id === 'qwen') return QWEN_PROFILE;
-    return DEEPSEEK_PROFILE;
-  }
-  return { id, label };
+  const id = typeof raw?.id === 'string' ? raw.id : '';
+  const nano = nanoGptProfile(id);
+  if (id !== 'deepseek' && id !== 'grok' && id !== 'qwen' && !nano) return DEEPSEEK_PROFILE;
+  const label = typeof raw?.label === 'string' ? raw.label.trim() : '';
+  if (id === 'grok') return { id: 'grok', label: label || grokLabel(DEFAULT_GROK_MODEL) };
+  if (id === 'qwen') return { id: 'qwen', label: label || QWEN_PROFILE.label };
+  if (nano) return { id: nano.id, label: label || nano.label };
+  return { id: 'deepseek', label: label || DEEPSEEK_PROFILE.label };
 }
 
 export function grokHome(env: NodeJS.ProcessEnv = process.env, homedir: string = os.homedir()): string {
