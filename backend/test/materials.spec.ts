@@ -342,6 +342,55 @@ describe('buildAiMaterials', () => {
     expect(result.person.conflict).toBe(true);
   });
 
+  it('keeps every celebrity joined by plus and does not split a hyphenated name', () => {
+    const land = 'CA_fr|OD|Attack|Le journal de montreal|Guy Laliberté + Pierre-Yves McSween|250$';
+    write('index.html', '<h1>Pierre-Yves McSween explique le placement.</h1><p>Le journal de montreal.</p>');
+    const aboutSecond = buildAiMaterials(dir, land, '2026-10-26');
+    expect(aboutSecond.person.from_land_name).toBe('Guy Laliberté + Pierre-Yves McSween');
+    expect(aboutSecond.person.from_land_name).not.toContain('montreal');
+    expect(aboutSecond.person.from_land_name).not.toContain('250');
+    expect(aboutSecond.person.from_page_text).toBe('Pierre-Yves McSween');
+    expect(aboutSecond.person.resolved).toBe('Pierre-Yves McSween');
+    expect(aboutSecond.person.conflict).toBe(false);
+
+    write('index.html', '<h1>Andrzej Duda speaks</h1><p>texte</p>');
+    const other = buildAiMaterials(dir, land, '2026-10-26');
+    expect(other.person.from_land_name).toBe('Guy Laliberté + Pierre-Yves McSween');
+    expect(other.person.from_page_text).toBe('Andrzej Duda');
+    expect(other.person.conflict).toBe(true);
+
+    write('index.html', '<p>texte seulement</p>');
+    const three = buildAiMaterials(dir, 'CA|Paper|Anna Nowak + Boris Levin + Carla Mendes|10$', '2026-10-26');
+    expect(three.person).toEqual({
+      from_land_name: 'Anna Nowak + Boris Levin + Carla Mendes',
+      from_page_text: null,
+      resolved: 'Anna Nowak + Boris Levin + Carla Mendes',
+      conflict: false,
+    });
+  });
+
+  it('rejects a commenter who is any land celebrity, not only the page-confirmed one', () => {
+    write(
+      'index.html',
+      `<h1>Pierre-Yves McSween</h1>
+      <div class="comments">
+        <div class="comment"><img src="images/a.jpg" alt=""><p>Guy Laliberté</p></div>
+        <div class="comment"><img src="images/b.jpg" alt=""><p>Pierre-Yves McSween</p></div>
+        <div class="comment"><img src="images/c.jpg" alt=""><p>Anna Nowak</p></div>
+      </div>`,
+    );
+    write('images/a.jpg', jpeg(3000, 1));
+    write('images/b.jpg', jpeg(3000, 2));
+    write('images/c.jpg', jpeg(3000, 3));
+    const result = buildAiMaterials(
+      dir,
+      'CA_fr|OD|Attack|Le journal de montreal|Guy Laliberté + Pierre-Yves McSween|250$',
+      '2026-10-26',
+    );
+    expect(result.person.resolved).toBe('Pierre-Yves McSween');
+    expect(result.commentAvatars.map((avatar) => avatar.name)).toEqual(['Anna Nowak']);
+  });
+
   it('keeps a pipe-separated outlet out of the person and does not conflict with the same name later on the page', () => {
     write('index.html', '<h1>Index Zid Vijesti Sport</h1><p>Josip Kelemen o novom prijedlogu.</p>');
     const result = buildAiMaterials(dir, 'HR|VI|Templ1|Index|Josip Kelemen|250$', '2026-10-26');

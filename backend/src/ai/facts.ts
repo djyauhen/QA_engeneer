@@ -18,8 +18,16 @@ export interface FxRates {
   rates: Record<string, number>;
 }
 
+/** One land celebrity after a separate lookup. person null means this name is unconfirmed. */
+export interface LandPersonFact {
+  name: string;
+  person: PersonFact | null;
+}
+
 export interface FactSheet {
   person: PersonFact | null;
+  /** Present when the land names more than one celebrity. Each name was queried alone. */
+  people?: LandPersonFact[];
 }
 
 const USER_AGENT = 'QA-assistant/0.1 (landing fact check)';
@@ -315,6 +323,8 @@ export function readCurrencyApi(body: unknown, checkDate: string): FxRates | nul
 
 interface FactLookup {
   person: string | null;
+  /** Two or more names replace the single person query. Each name is looked up alone. */
+  people?: readonly string[];
   checkDate: string;
   languages?: readonly string[];
   countries?: readonly string[];
@@ -374,7 +384,15 @@ export function factSearchForCheck(
 export async function loadFactSheet(
   options: FactLookup,
   fetchImpl: typeof fetch = globalThis.fetch,
-): Promise<{ person: PersonFact | null; fx: FxRates | null }> {
+): Promise<{ person: PersonFact | null; people?: LandPersonFact[]; fx: FxRates | null }> {
+  const people = (options.people ?? []).map((name) => name.trim()).filter((name) => name.length > 0);
+  if (people.length > 1) {
+    const [cards, fx] = await Promise.all([
+      Promise.all(people.map(async (name) => ({ name, person: await loadPerson({ ...options, person: name }, fetchImpl) }))),
+      fetchFx(options.checkDate, fetchImpl),
+    ]);
+    return { person: null, people: cards, fx };
+  }
   const [person, fx] = await Promise.all([loadPerson(options, fetchImpl), fetchFx(options.checkDate, fetchImpl)]);
   return { person, fx };
 }

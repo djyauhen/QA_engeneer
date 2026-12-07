@@ -12,6 +12,8 @@ import {
  * image_url parts are copied as-is. DeepSeek sends reasoning_effort "low".
  * Qwen 3.7 Flash, Qwen 3.8 Flash, and MiMo V2.6 Flash only accept none or high,
  * and a rejected level fails every checklist call. Those three get none.
+ * GLM 5.3 Flash keeps low: none is rejected. String content wins.
+ * Empty content falls back to the JSON object in reasoning. Text parts are joined.
  * enable_thinking is not sent.
  */
 
@@ -94,10 +96,8 @@ export class NanoGptAiClient extends DeepSeekAiClient {
     } catch {
       throw httpError(response.status);
     }
-    const choice = firstChoice(json);
-    const content = choice?.message?.content;
     return {
-      content: typeof content === 'string' ? content : '',
+      content: nanoGptMessageText(firstChoice(json)?.message),
       usage: plainUsage(recordField(json, 'usage')),
     };
   }
@@ -117,11 +117,80 @@ function httpError(status: number): Error {
   return error;
 }
 
-function firstChoice(json: unknown): { message?: { content?: unknown } } | null {
+function firstChoice(json: unknown): { message?: NanoGptMessage } | null {
   if (!json || typeof json !== 'object') return null;
   const choices = 'choices' in json ? json.choices : null;
   if (!Array.isArray(choices) || !choices[0] || typeof choices[0] !== 'object') return null;
-  return choices[0] as { message?: { content?: unknown } };
+  return choices[0] as { message?: NanoGptMessage };
+}
+
+interface NanoGptMessage {
+  content?: unknown;
+  reasoning?: unknown;
+  reasoning_content?: unknown;
+}
+
+/**
+ * String content wins. An array of text parts is joined.
+ * Reasoning is used only when that text is empty, and only as its JSON object.
+ */
+export function nanoGptMessageText(message: NanoGptMessage | null | undefined): string {
+  const content = textParts(message?.content);
+  if (content.trim()) return content;
+  const reasoning = message?.reasoning ?? message?.reasoning_content;
+  return jsonObjectFromText(textParts(reasoning));
+}
+
+function textParts(content: unknown): string {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  return content
+    .map((part) => {
+      if (typeof part === 'string') return part;
+      if (!part || typeof part !== 'object' || Array.isArray(part)) return '';
+      const text = (part as { text?: unknown }).text;
+      return typeof text === 'string' ? text : '';
+    })
+    .join('');
+}
+
+/** Last JSON object in the text. An object with a status string wins over a later object that has none. */
+function jsonObjectFromText(text: string): string {
+  let inString = false;
+  let escape = false;
+  const starts: number[] = [];
+  let lastObject = '';
+  let lastWithStatus = '';
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text[index];
+    if (inString) {
+      if (escape) escape = false;
+      else if (char === '\\') escape = true;
+      else if (char === '"') inString = false;
+      continue;
+    }
+    if (char === '"') {
+      inString = true;
+      continue;
+    }
+    if (char === '{') {
+      starts.push(index);
+      continue;
+    }
+    if (char !== '}' || starts.length === 0) continue;
+    const start = starts.pop() as number;
+    const slice = text.slice(start, index + 1);
+    try {
+      const parsed = JSON.parse(slice) as unknown;
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) continue;
+      lastObject = slice;
+      const status = (parsed as { status?: unknown }).status;
+      if (typeof status === 'string' && status.trim()) lastWithStatus = slice;
+    } catch {
+      // A brace pair is not always one JSON value.
+    }
+  }
+  return lastWithStatus || lastObject;
 }
 
 function recordField(json: unknown, key: string): unknown {

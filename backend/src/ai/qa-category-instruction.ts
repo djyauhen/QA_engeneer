@@ -122,7 +122,14 @@ function ownSection(category: number): string {
   const found = section(sectionNumber);
   let body = found.body;
   if (category === 2) body = replaceOnce(body, OUTLET_WEB, OUTLET_FRAMES, 'outlet web sentence');
-  if (category === 3) body = replaceOnce(body, OPEN_SOURCES, 'fact_sheet.person', 'open-sources phrase');
+  if (category === 3) {
+    body = replaceOnce(
+      body,
+      OPEN_SOURCES,
+      'свою карточку: одна знаменитость — fact_sheet.person, несколько через « + » — запись fact_sheet.people с тем же name (пустой fact_sheet.person тогда не «карточек нет»)',
+      'open-sources phrase',
+    );
+  }
   return `${found.titleLine}\n\n${body}`;
 }
 

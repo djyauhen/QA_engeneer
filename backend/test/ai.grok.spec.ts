@@ -92,7 +92,7 @@ function answerFor(prompt: string): string {
   return JSON.stringify({ status: 'PASS', note: 'ок', findings: [], clarifications: [] });
 }
 
-const VISION_CATEGORIES = [1, 2, 3, 5, 6, 7, 9, 10, 11];
+const VISION_CATEGORIES = [1, 2, 3, 5, 6, 7, 8, 9, 10, 11];
 
 describe('grok build profile', () => {
   const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xd9, 0x00, 0x11]);

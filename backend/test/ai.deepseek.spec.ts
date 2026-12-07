@@ -233,7 +233,7 @@ describe('DeepSeek chat completions client', () => {
         model?: string;
         messages: Array<{ content: unknown }>;
       };
-      const flash = [1, 2, 3, 5, 6, 7, 9, 10, 11].includes(category);
+      const flash = [1, 2, 3, 5, 6, 7, 8, 9, 10, 11].includes(category);
       expect(categoryBody.model).toBe(flash ? 'deepseek-flash' : 'deepseek-v4-pro');
       expect(String(call.init?.body)).not.toMatch(/"type"\s*:\s*"image_url"/);
       expect(typeof lastUserContent(call.init)).toBe('string');
@@ -1407,7 +1407,7 @@ describe('DeepSeek chat completions client', () => {
     const trace = result.ai_requests;
     if (!trace) throw new Error('missing ai_requests');
     expect(trace.calls.find((call) => call.kind === 'vision')).toMatchObject({ pixels: true, attachments: ['desktop'] });
-    for (const category of [1, 2, 3, 5, 6, 7, 9, 10, 11]) {
+    for (const category of [1, 2, 3, 5, 6, 7, 8, 9, 10, 11]) {
       const call = trace.calls.find((item) => item.category === category);
       expect(call?.pixels).toBe(true);
       expect(call?.attachments).toEqual(['desktop']);
@@ -1420,7 +1420,7 @@ describe('DeepSeek chat completions client', () => {
       expect(text).not.toContain('Кадров превью нет');
       expect(text).not.toContain('кадров страницы нет');
     }
-    for (const category of [4, 8]) {
+    for (const category of [4]) {
       const call = trace.calls.find((item) => item.category === category);
       expect(call?.pixels).toBe(false);
       expect(call?.attachments).toEqual([]);
@@ -1510,6 +1510,7 @@ describe('DeepSeek chat completions client', () => {
       expect(callText(calls, category)).not.toContain(proofUrl);
     }
     expect(trace.calls.find((call) => call.category === 10)).toMatchObject({ pixels: true, attachments: ['I1', 'I3'] });
+    expect(trace.calls.find((call) => call.category === 8)).toMatchObject({ pixels: true, attachments: ['I1', 'I3'] });
     const point10 = lastUserContent(callFor(calls, 10).init) as Array<{ type: string; image_url?: { url: string } }>;
     expect(point10.map((part) => part.image_url?.url).filter(Boolean)).toEqual([heroUrl, proofUrl]);
     expect(callText(calls, 10)).toContain('Скриншоты-доказательства из комментариев приложены к этому вызову');
@@ -1520,7 +1521,7 @@ describe('DeepSeek chat completions client', () => {
     expect(comments[1].image_url?.url).toBe(commentUrl);
     expect(callText(calls, 9)).toContain('приложенных файлах I2');
     expect(callText(calls, 9)).not.toContain('Срезов страницы в этой беседе нет');
-    for (const category of [1, 2, 4, 8, 11]) {
+    for (const category of [1, 2, 4, 11]) {
       expect(trace.calls.find((call) => call.category === category)).toMatchObject({ pixels: false, attachments: [] });
       expect(String(callFor(calls, category).init?.body)).not.toMatch(/"type"\s*:\s*"image_url"/);
     }

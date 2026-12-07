@@ -7,10 +7,10 @@ import { GROK_PROBE, GrokProbe, nanoGptProfile } from '../ai/ai-profile';
 import { GrokBuildAiClient } from '../ai/grok.client';
 import { NanoGptAiClient } from '../ai/nanogpt.client';
 import { QwenAiClient } from '../ai/qwen.client';
-import { AiMaterials, buildAiMaterials, pageTextForAi, readLandingIndexHtml } from '../ai/materials';
+import { AiMaterials, buildAiMaterials, outletFromCardName, pageTextForAi, readLandingIndexHtml } from '../ai/materials';
 import { factSearchForCheck, loadFactSheet } from '../ai/facts';
 import { capturePreviewPage, captureQaSurfaces, OutletReferenceShots } from '../ai/outlet-capture';
-import { matchOutlet } from '../ai/outlets';
+import { matchNamedOutlet } from '../ai/outlets';
 import { QA_INSTRUCTION } from '../ai/qa-instruction';
 import { AioClient, AioDownloadError, LanderArchives, OriginalFile } from '../aio/aio.client';
 import { CostsService } from '../admin/admin.services';
@@ -370,7 +370,7 @@ export class CheckOrchestrator {
       const fallback = pageTextForAi(rawHtml, formOptions, null);
       materials = { ...materials, pageText: fallback.pageText, textTruncated: fallback.textTruncated };
     }
-    const outlet = materials ? matchOutlet(`${check.card.name}\n${materials.pageText}`) : null;
+    const outlet = materials ? matchNamedOutlet(outletFromCardName(check.card.name), check.card.name) : null;
     const modelBrowser =
       this.config.aiMode === 'real' ||
       check.aiProfile.id === 'grok' ||
@@ -378,9 +378,11 @@ export class CheckOrchestrator {
       nanoGptProfile(check.aiProfile.id) != null;
     const chromePath = modelBrowser ? resolveChromeExecutable(this.config.visualChromePath) : '';
     const search = factSearchForCheck(this.config, check.aiProfile);
+    const factNames = factLookupNames(materials?.person);
     const factsPromise = search
       ? loadFactSheet({
-          person: materials?.person.resolved ?? null,
+          person: factNames.person,
+          people: factNames.people,
           checkDate,
           languages: check.card.languages,
           countries: check.card.countries,
@@ -448,7 +450,7 @@ export class CheckOrchestrator {
           outlet: outletRef,
           landingHeader: reference?.landingHeader ?? null,
           landingFooter: reference?.landingFooter ?? null,
-          factSheet: facts ? { person: facts.person } : null,
+          factSheet: facts ? { person: facts.person, ...(facts.people ? { people: facts.people } : {}) } : null,
           fxRates: facts?.fx ?? null,
           pageTextRendered: pageRendered,
           ...(materials
@@ -500,7 +502,7 @@ export class CheckOrchestrator {
             text_truncated: materials?.textTruncated ?? false,
             vision: images.length > 0 || !!screenshot || !!outletRef || previewPage.shots.length > 0,
             outlet_url: outletRef?.url ?? null,
-            fact_source: facts?.person?.source ?? null,
+            fact_source: factSourceLabel(facts),
             fx_date: facts?.fx?.date ?? null,
             person_from_name: materials?.person.from_land_name ?? null,
             person_from_text: materials?.person.from_page_text ?? null,
@@ -666,6 +668,26 @@ export class CheckOrchestrator {
 }
 
 const PERMANENT_UNPACK_CODES = new Set(['EROFS', 'EPERM', 'EACCES', 'ENOSPC', 'ENOENT', 'ENOTDIR', 'EISDIR']);
+
+function factLookupNames(
+  person: { from_land_name: string | null; resolved: string | null } | undefined,
+): { person: string | null; people?: string[] } {
+  const land = person?.from_land_name?.split(' + ').map((part) => part.trim()).filter(Boolean) ?? [];
+  if (land.length > 1) return { person: null, people: land };
+  const single = person?.resolved?.trim() || null;
+  return { person: single };
+}
+
+function factSourceLabel(
+  facts: { person: { source: string } | null; people?: Array<{ person: { source: string } | null }> } | null,
+): string | null {
+  if (!facts) return null;
+  if (facts.people && facts.people.length > 1) {
+    const sources = facts.people.map((item) => item.person?.source).filter((source): source is string => !!source);
+    return sources.length ? sources.join('; ') : null;
+  }
+  return facts.person?.source ?? null;
+}
 
 function blocksStaticGate(items: StaticItem[]): boolean {
   return items.some((entry) => {
