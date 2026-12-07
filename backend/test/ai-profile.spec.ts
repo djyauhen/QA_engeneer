@@ -13,7 +13,13 @@ import {
 } from '../src/ai/ai-profile';
 import { readDevicePrompt } from '../src/ai/grok.login';
 import { recordFromSnapshot } from '../src/checks/snapshot';
-import { loadConfig } from '../src/config';
+import {
+  loadConfig,
+  NANO_GPT_BASE_URL,
+  NANO_GPT_GROK_MODEL,
+  NANO_GPT_QWEN_MODEL,
+  secretList,
+} from '../src/config';
 import { ActiveCheckSnapshot } from '../src/storage/repos';
 import { createTestApp, TestApp } from './app';
 import { aioRow } from './fakes';
@@ -116,6 +122,27 @@ describe('ai profile choice', () => {
     expect(qwen.qwenModel).toBe('qwen3.7-plus');
     expect(qwen.aiApiKey).toBe('');
     expect(loadConfig(required).qwenApiKey).toBe('');
+    const nano = loadConfig({
+      ...required,
+      NANO_GPT_API_KEY: ' "nano-test-key" ',
+      NANO_GPT_BASE_URL: 'https://evil.example/override',
+      NANO_GPT_QWEN_MODEL: 'not-qwen',
+      NANO_GPT_GROK_MODEL: 'not-grok',
+      QWEN_API_KEY: 'qwen-should-not-copy',
+      DEEPSEEK_API_KEY: 'deepseek-should-not-copy',
+    });
+    expect(nano.nanoGptApiKey).toBe('nano-test-key');
+    expect(nano.nanoGptBaseUrl).toBe(NANO_GPT_BASE_URL);
+    expect(nano.nanoGptQwenModel).toBe(NANO_GPT_QWEN_MODEL);
+    expect(nano.nanoGptGrokModel).toBe(NANO_GPT_GROK_MODEL);
+    expect(nano.nanoGptBaseUrl).toBe('https://api.nano-gpt.com/api/v1');
+    expect(nano.nanoGptQwenModel).toBe('qwen/qwen4-max:thinking');
+    expect(nano.nanoGptGrokModel).toBe('x-ai/grok-4.7');
+    expect(nano.qwenApiKey).toBe('qwen-should-not-copy');
+    expect(nano.aiApiKey).toBe('deepseek-should-not-copy');
+    expect(loadConfig(required).nanoGptApiKey).toBe('');
+    expect(secretList(nano)).toContain('nano-test-key');
+    expect(secretList(loadConfig(required))).not.toContain('');
     expect(
       listAiProfiles(
         { aiMode: 'stub', aiApiKey: '', grokModel: 'grok-4.7', qwenApiKey: 'qwen-test-key' },

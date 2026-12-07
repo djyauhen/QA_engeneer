@@ -18,7 +18,7 @@ import { QA_INSTRUCTION } from '../src/ai/qa-instruction';
 import { PREVIEW_SHOT, captureStandJpeg, wantsVisualCapture } from '../src/stand/capture';
 import { resolveChromeExecutable } from '../src/stand/chrome-path';
 import { standFormHtml } from '../src/stand/form-html';
-import { AppConfig, loadConfig } from '../src/config';
+import { AppConfig, loadConfig, NANO_GPT_BASE_URL, NANO_GPT_GROK_MODEL, NANO_GPT_QWEN_MODEL } from '../src/config';
 
 function deepseekConfig(overrides: Partial<AppConfig> = {}): AppConfig {
   return {
@@ -48,6 +48,10 @@ function deepseekConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     qwenApiKey: '',
     qwenBaseUrl: 'https://us-east-1.maas.qwencloudapi.com/compatible-mode/v1',
     qwenModel: 'qwen3.7-plus',
+    nanoGptApiKey: '',
+    nanoGptBaseUrl: NANO_GPT_BASE_URL,
+    nanoGptQwenModel: NANO_GPT_QWEN_MODEL,
+    nanoGptGrokModel: NANO_GPT_GROK_MODEL,
     lighthouseMode: 'stub',
     lighthouseChromePath: '',
     lighthouseNoSandbox: false,

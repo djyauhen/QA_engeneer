@@ -1,6 +1,13 @@
 import { Role } from './roles';
 import { configuredStandFormHtml } from './stand/form-html';
 
+/** NanoGPT OpenAI-compatible root. No trailing slash and no /chat/completions. Not read from env. */
+export const NANO_GPT_BASE_URL = 'https://api.nano-gpt.com/api/v1';
+/** NanoGPT model id for Qwen. Not read from env. */
+export const NANO_GPT_QWEN_MODEL = 'qwen/qwen4-max:thinking';
+/** NanoGPT model id for Grok. Not read from env. */
+export const NANO_GPT_GROK_MODEL = 'x-ai/grok-4.7';
+
 export interface AppConfig {
   storage: 'neon' | 'memory';
   databaseUrl: string;
@@ -41,6 +48,14 @@ export interface AppConfig {
   qwenBaseUrl: string;
   /** One id for text and frames. QWEN_MODEL overrides qwen3.7-plus. */
   qwenModel: string;
+  /** NanoGPT key from NANO_GPT_API_KEY. Empty is valid. Never copied from DeepSeek or Qwen. */
+  nanoGptApiKey: string;
+  /** Hardcoded NanoGPT root. Env cannot override it. */
+  nanoGptBaseUrl: string;
+  /** Hardcoded NanoGPT Qwen model id. Env cannot override it. */
+  nanoGptQwenModel: string;
+  /** Hardcoded NanoGPT Grok model id. Env cannot override it. */
+  nanoGptGrokModel: string;
   lighthouseMode: 'stub' | 'real';
   lighthouseChromePath: string;
   lighthouseNoSandbox: boolean;
@@ -59,7 +74,7 @@ export interface SessionUser {
 }
 
 export function secretList(config: AppConfig): string[] {
-  return [config.aioToken, config.tlPassword, config.tlLogin, config.aiApiKey, config.qwenApiKey, config.databaseUrl, config.aioTenantId, config.fingerprintKey].filter(
+  return [config.aioToken, config.tlPassword, config.tlLogin, config.aiApiKey, config.qwenApiKey, config.nanoGptApiKey, config.databaseUrl, config.aioTenantId, config.fingerprintKey].filter(
     (value) => typeof value === 'string' && value.length >= 8,
   );
 }
@@ -141,6 +156,10 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
       '',
     ),
     qwenModel: unwrapEnv(env.QWEN_MODEL) || 'qwen3.7-plus',
+    nanoGptApiKey: unwrapEnv(env.NANO_GPT_API_KEY),
+    nanoGptBaseUrl: NANO_GPT_BASE_URL,
+    nanoGptQwenModel: NANO_GPT_QWEN_MODEL,
+    nanoGptGrokModel: NANO_GPT_GROK_MODEL,
     lighthouseMode: env.LIGHTHOUSE_MODE === 'real' ? 'real' : 'stub',
     lighthouseChromePath: lighthouseChromePath || visualChromePath || chromePath,
     lighthouseNoSandbox: env.LIGHTHOUSE_NO_SANDBOX === '1',
