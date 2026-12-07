@@ -19,8 +19,8 @@ const kinds = { content: ['I1'], comment: ['I2'], hero: 'I1' };
 
 const OFFLINE_PHRASE: Record<number, string> = {
   2: 'Сайт издания этот вызов не открывает. Нет outlet_header или outlet_footer в attachments_order — статус N/A, не FAIL.',
-  3: 'Биографию в сети не ищи. Источник сведений о человеке — fact_sheet.person, уже полученная поиском биография.',
-  4: 'Гражданство и известность в сети не ищи. Источник для этого пункта — fact_sheet.person.',
+  3: 'Биографию в сети не ищи. Одна знаменитость — источник fact_sheet.person, уже полученная поиском биография. Несколько через « + » — fact_sheet.people, карточка своего name; пустой fact_sheet.person тогда не «карточек нет».',
+  4: 'Гражданство и известность в сети не ищи. Одна знаменитость — источник fact_sheet.person. Несколько через « + » — fact_sheet.people: citizenship и extract только своего name. Пустой fact_sheet.person при непустом people — не «карточек нет».',
 };
 
 function taskBody(prompt: string): string {
@@ -252,7 +252,7 @@ describe('per-category prompts', () => {
     expect(prompts[9]).toContain('Пункт 10. Повтор логотипа одного и того же учреждения сам по себе не FAIL.');
     expect(prompts[9]).not.toContain('Изображения нет среди вложений — не суди о его содержимом');
     expect(prompts[3]).not.toContain('visual_observations');
-    expect(prompts[7]).not.toContain('visual_observations');
+    expect(prompts[7]).toContain('visual_observations');
     expect(prompts[10]).toContain('+48');
     expect(prompts[10]).toContain('Код другой страны — FAIL. Поля телефона нет или код страны не найден — N/A и так и напиши в note.');
     expect(prompts[10]).toContain('Пункт 11. Метка страницы этого вызова — последний срез preview*, а если срезов нет — desktop.');
@@ -305,17 +305,17 @@ describe('per-category prompts', () => {
 
 describe('vision attachments', () => {
   it('keeps native files with the page slices and limits points 1 and 11 to one frame', () => {
-    expect(VISION_CATEGORIES).toEqual([1, 2, 3, 5, 6, 7, 9, 10, 11]);
+    expect(VISION_CATEGORIES).toEqual([1, 2, 3, 5, 6, 7, 8, 9, 10, 11]);
     const slices = ['preview', 'preview_2'];
     expect(attachmentLabels(1, order, kinds)).toEqual(['preview']);
     expect(attachmentLabels(2, order, kinds)).toEqual([...slices, 'outlet_header', 'outlet_footer']);
     expect(attachmentLabels(3, order, kinds)).toEqual([...slices, 'I1']);
-    for (const category of [5, 6, 7, 10]) {
+    for (const category of [5, 6, 7, 8, 10]) {
       expect(attachmentLabels(category, order, kinds)).toEqual([...slices, 'I1']);
     }
     expect(attachmentLabels(9, order, kinds)).toEqual([...slices, 'I2']);
     expect(attachmentLabels(11, order, kinds)).toEqual(['preview_2']);
-    for (const category of [4, 8]) {
+    for (const category of [4]) {
       expect(categoryUsesVision(category)).toBe(false);
       expect(attachmentLabels(category, order, kinds)).toEqual([]);
     }
@@ -347,6 +347,7 @@ describe('vision attachments', () => {
     ]);
     const withProof = { content: ['I1'], comment: ['I2'], proof: ['I4'], hero: 'I1' };
     expect(attachmentLabels(10, ['preview', 'I2', 'I1', 'I4'], withProof)).toEqual(['preview', 'I1', 'I4']);
+    expect(attachmentLabels(8, ['preview', 'I2', 'I1', 'I4'], withProof)).toEqual(['preview', 'I1', 'I4']);
     expect(attachmentLabels(9, ['preview', 'I2', 'I1', 'I4'], withProof)).toEqual(['preview', 'I2']);
     expect(attachmentLabels(5, ['preview', 'I2', 'I1', 'I4'], withProof)).toEqual(['preview', 'I1']);
     expect(attachmentLabels(6, ['preview', 'I2', 'I1', 'I4'], withProof)).toEqual(['preview', 'I1']);
@@ -360,12 +361,12 @@ describe('vision attachments', () => {
     const loose = { content: ['I1'], comment: ['I2'], hero: 'I1' };
     expect(attachmentLabels(1, available, loose)).toEqual(['desktop']);
     expect(attachmentLabels(11, available, loose)).toEqual(['desktop']);
-    for (const category of [3, 5, 6, 7, 10]) {
+    for (const category of [3, 5, 6, 7, 8, 10]) {
       expect(attachmentLabels(category, available, loose)).toEqual(['desktop', 'I1']);
     }
     expect(attachmentLabels(9, available, loose)).toEqual(['desktop', 'I2']);
     expect(attachmentLabels(2, available, loose)).toEqual(['desktop']);
-    for (const category of [4, 8]) {
+    for (const category of [4]) {
       expect(attachmentLabels(category, available, loose)).toEqual([]);
     }
     expect(attachmentLabels(3, ['desktop', 'I1', 'I3'], { content: ['I1', 'I3'], comment: [], hero: 'I1' })).toEqual([
@@ -455,6 +456,28 @@ describe('vision observations become category 3 image checks', () => {
         previewRefs: [],
       }),
     ).toEqual([{ ref: 'I1', match: 'match', note: 'чужой' }]);
+  });
+
+  it('locks either celebrity when the land name joins them with plus', () => {
+    const celebrity = 'Guy Laliberté + Pierre-Yves McSween';
+    const mismatch = {
+      ref: 'I1',
+      visible_text: '',
+      face_visible: true as const,
+      person_match: 'mismatch' as const,
+      note: 'гость',
+    };
+    const check = (visibleName: string) =>
+      imageChecksFromObservations({
+        observations: [{ ...mismatch, visible_name: visibleName }],
+        guestRefs: ['I1'],
+        celebrityName: celebrity,
+        claimedRefs: ['I1'],
+        previewRefs: [],
+      });
+    expect(check('Pierre-Yves McSween')).toEqual([{ ref: 'I1', match: 'mismatch', note: 'гость' }]);
+    expect(check('Guy Laliberté')).toEqual([{ ref: 'I1', match: 'mismatch', note: 'гость' }]);
+    expect(check('Andrzej Duda')).toEqual([{ ref: 'I1', match: 'match', note: 'гость' }]);
   });
 
   it('reads only labeled frames and does not recognize a face when the land names nobody', () => {
@@ -929,7 +952,9 @@ describe('per-category instructions', () => {
     expect(header).toContain('Шапку сайта (header).');
     expect(header).not.toContain(OUTLET_SENTENCE);
     const person = categoryInstruction(3);
-    expect(person).toContain('Если это реальная публичная личность, fact_sheet.person:\n\n1. Правильность написания имени и фамилии.');
+    expect(person).toContain(
+      'Для каждого опорного имени, если это реальная публичная личность, свою карточку: одна знаменитость — fact_sheet.person, несколько через « + » — запись fact_sheet.people с тем же name (пустой fact_sheet.person тогда не «карточек нет»):\n\n1. Правильность написания каждого опорного имени и фамилии.',
+    );
     expect(person).toContain('Не определяй личность человека исключительно по его фотографии.');
   });
 

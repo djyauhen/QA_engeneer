@@ -56,7 +56,7 @@ function emptySnapshot(): ActiveCheckSnapshot {
 }
 
 describe('ai profile choice', () => {
-  it('lists deepseek only with a real key and grok only when the binary and session exist', () => {
+  it('lists deepseek only with a real key and omits grok even when the binary and session exist', () => {
     const secret = 'session-token-not-for-the-ui';
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'qa-grok-home-'));
     fs.writeFileSync(path.join(home, 'auth.json'), JSON.stringify({ access_token: secret }));
@@ -81,8 +81,17 @@ describe('ai profile choice', () => {
         { aiMode: 'stub', aiApiKey: '', grokModel: 'grok-4.7' },
         { command: true, session: true },
       );
-      expect(listed).toEqual([{ id: 'grok', label: 'Grok 4.7' }]);
+      expect(listed).toEqual([]);
+      expect(listed.map((item) => item.id)).not.toContain('grok');
+      expect(chooseAiProfile('grok', listed)).toBeNull();
       expect(JSON.stringify(listed)).not.toContain(secret);
+      const deepseekOnly = listAiProfiles(
+        { aiMode: 'real', aiApiKey: 'live-key', grokModel: 'grok-4.7' },
+        { command: true, session: true },
+      );
+      expect(deepseekOnly).toEqual([{ id: 'deepseek', label: 'DeepSeek' }]);
+      expect(deepseekOnly.map((item) => item.id)).not.toContain('grok');
+      expect(chooseAiProfile('grok', deepseekOnly)).toBeNull();
       expect(
         listAiProfiles({ aiMode: 'real', aiApiKey: 'live-key', grokModel: 'grok-4.7' }, { command: false, session: false }),
       ).toEqual([{ id: 'deepseek', label: 'DeepSeek' }]);
@@ -92,7 +101,7 @@ describe('ai profile choice', () => {
       expect(listAiProfiles({ aiMode: 'stub', aiApiKey: '', grokModel: 'grok-4.7' }, { command: false, session: false })).toEqual(
         [],
       );
-      expect(Object.keys(listed[0]).sort()).toEqual(['id', 'label']);
+      expect(Object.keys(deepseekOnly[0]).sort()).toEqual(['id', 'label']);
     } finally {
       fs.rmSync(home, { recursive: true, force: true });
       fs.rmSync(bin, { recursive: true, force: true });
@@ -194,7 +203,7 @@ describe('ai profile choice', () => {
     });
   });
 
-  it('lists five NanoGPT profiles when the key is set and restores each id', () => {
+  it('lists nine NanoGPT profiles when the key is set and restores each id', () => {
     const nano = NANO_GPT_PROFILES.map(({ id, label }) => ({ id, label }));
     const hidden = { command: false, session: false };
     expect(
@@ -217,16 +226,20 @@ describe('ai profile choice', () => {
       ),
     ).toEqual([
       { id: 'deepseek', label: 'DeepSeek' },
-      { id: 'grok', label: 'Grok 4.7' },
       { id: 'qwen', label: 'Qwen 3.7 Plus' },
       ...nano,
     ]);
+    expect(NANO_GPT_PROFILES.map((item) => item.id)).not.toContain('grok');
     expect(NANO_GPT_PROFILES.map((item) => item.model)).toEqual([
       'qwen/qwen3.7-flash',
       'z-ai/glm-5.3-flash',
       'xiaomi/mimo-v2.6-flash',
       'deepseek/deepseek-v4.1-flash',
       'qwen/qwen3.8-flash',
+      'gemini-2.5-flash-lite',
+      'z-ai/glm-4.6v',
+      'openai/gpt-4o-mini',
+      'anthropic/claude-haiku-5.5',
     ]);
     const search = {
       aiMode: 'real' as const,

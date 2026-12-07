@@ -109,8 +109,9 @@ export function buildAiMaterials(landingFolder: string, landName: string, _check
   const parsed = parseTags(cleaned);
   const extracted = visibleText(parsed);
   const person = resolvePerson(landName, firstH1(cleaned), extracted.pageText);
-  const images = selectImages(landingFolder, cleaned, parsed, person.resolved);
-  const commentAvatars = collectCommentAvatars(landingFolder, cleaned, parsed, person.resolved, index.file);
+  const celebrity = person.from_land_name ?? person.resolved;
+  const images = selectImages(landingFolder, cleaned, parsed, person.resolved, celebrity);
+  const commentAvatars = collectCommentAvatars(landingFolder, cleaned, parsed, celebrity, index.file);
   return {
     pageText: extracted.pageText,
     textTruncated: extracted.textTruncated,
@@ -461,23 +462,62 @@ function personKey(name: string): string {
   return tokens(name).join(' ').toLowerCase();
 }
 
+const LAND_NAME_JOIN = ' + ';
+
+function splitLandNames(name: string): string[] {
+  return name.split(LAND_NAME_JOIN).map((part) => collapse(part)).filter(Boolean);
+}
+
+/**
+ * NAME_RE stops a word at the next capital, so "McSween" is only "Mc".
+ * Glue that capital back when the cut word is the Mc/Mac prefix.
+ */
+function nameMatch(text: string): string | null {
+  const match = NAME_RE.exec(text);
+  if (!match) return null;
+  let found = match[0];
+  const rest = text.slice((match.index ?? 0) + found.length);
+  const tail = /^\p{Lu}\p{Ll}+/u.exec(rest);
+  const last = found.split(/[-\s]+/).pop() ?? '';
+  if (tail && /^(?:Mc|Mac)$/u.test(last)) found += tail[0];
+  return found;
+}
+
+/** One field may list several celebrities as "A + B + C". Hyphens stay inside a name. */
+function namesInField(field: string): string[] {
+  const pieces = field.includes(LAND_NAME_JOIN) ? field.split(LAND_NAME_JOIN) : [field];
+  const names: string[] = [];
+  for (const piece of pieces) {
+    const text = collapse(piece);
+    if (!text) continue;
+    const name = personalName(nameMatch(text), text);
+    if (name) names.push(name);
+  }
+  return names;
+}
+
 // Pipe fields stay separate (GEO|…|Outlet|Person|Amount). Without a pipe, only underscores are normalized.
 function personFromLand(landName: string): { name: string | null; outlet: string | null } {
   const raw = landName ?? '';
   if (!raw.includes('|')) {
-    const normalized = collapse(raw.replace(/_/g, ' '));
-    return { name: personalName(NAME_RE.exec(normalized)?.[0] ?? null, normalized), outlet: null };
+    const names = namesInField(collapse(raw.replace(/_/g, ' ')));
+    return { name: names.length ? names.join(LAND_NAME_JOIN) : null, outlet: null };
   }
   const segments = raw.split('|').map((segment) => collapse(segment.replace(/_/g, ' ')));
   let name: string | null = null;
   let outlet: string | null = null;
   for (let i = 0; i < segments.length; i += 1) {
-    const match = NAME_RE.exec(segments[i])?.[0] ?? null;
-    if (!match) continue;
-    name = personalName(match, segments[i]);
+    const names = namesInField(segments[i]);
+    if (!names.length) continue;
+    name = names.join(LAND_NAME_JOIN);
     outlet = segments[i - 1] || null;
   }
   return { name, outlet };
+}
+
+/** Same outlet segment `personFromLand` keeps out of the person name. No pipes → null. */
+export function outletFromCardName(cardName: string): string | null {
+  return personFromLand(cardName).outlet;
 }
 
 /** Person from the land title: drop a catalog outlet, then a trailing brand that the catalog missed. */
@@ -519,7 +559,9 @@ function edgePhrase(name: string, phrases: readonly string[], edge: 'start' | 'e
 }
 
 function isPersonalNamePart(part: string): boolean {
-  return /^\p{Lu}\p{Ll}+$/u.test(part) && !OUTLET_BRAND_PART_RE.test(part);
+  if (OUTLET_BRAND_PART_RE.test(part)) return false;
+  if (/^\p{Lu}\p{Ll}+$/u.test(part)) return true;
+  return /^(?:Mc|Mac)\p{Lu}\p{Ll}+$/u.test(part);
 }
 
 function looksLikePersonalNameWord(word: string): boolean {
@@ -587,7 +629,7 @@ function scanPerson(text: string, person: string | null, outlet: string | null):
     if (!tokens(found).some((token) => isPersonalNamePart(token))) continue;
     const first = tokens(found)[0]?.toLowerCase() ?? '';
     // Outlet label plus section names (Index Zid Vijesti Sport) is not a person. Keep looking.
-    if (outletKey && first === outletKey && !(person && personKey(found) === personKey(person))) continue;
+    if (outletKey && first === outletKey && !splitLandNames(person ?? '').some((name) => personKey(name) === personKey(found))) continue;
     return found;
   }
   return null;
@@ -604,20 +646,47 @@ function nameTokenSlice(whole: string, part: string): boolean {
 }
 
 function pagePerson(h1: string | null, pageText: string, person: string | null, outlet: string | null): string | null {
-  // h1 that is a contiguous slice of the land name (often shorter, without the offer) is the page person.
+  const names = person ? splitLandNames(person) : [];
+  // h1 that is a contiguous slice of a land name (often shorter, without the offer) is the page person.
   if (person && h1) {
     const fromHeading = scanPerson(h1, person, outlet);
-    if (fromHeading && nameTokenSlice(person, fromHeading)) return fromHeading;
+    if (fromHeading && names.some((name) => nameTokenSlice(name, fromHeading))) return fromHeading;
+    const inHeading = names.filter((name) => nameOccurs(h1, name));
+    if (names.length === 1 && inHeading.length) return person;
+    if (inHeading.length === 1) return inHeading[0];
+    if (inHeading.length > 1) return person;
   }
-  if (person && ((h1 && nameOccurs(h1, person)) || nameOccurs(pageText, person))) return person;
+  const mentioned = names.filter((name) => (h1 && nameOccurs(h1, name)) || nameOccurs(pageText, name));
+  if (names.length === 1 && mentioned.length) return person;
+  if (mentioned.length === 1) return mentioned[0];
+  if (mentioned.length > 1 && person) return person;
   return scanPerson(h1 ?? '', person, outlet) ?? scanPerson(pageText, person, outlet);
+}
+
+/** Page name that is one land celebrity, trimmed the same way a single land name is trimmed to the page. */
+function confirmedLandName(pageName: string, landNames: string[]): string | null {
+  const pageKey = personKey(pageName);
+  for (const land of landNames) {
+    if (personKey(land) === pageKey) return collapse(pageName);
+    if (!nameTokenSlice(land, pageName)) continue;
+    const landTokens = tokens(land);
+    const pageTokens = tokens(pageName).map((token) => token.toLowerCase());
+    if (pageTokens.length >= landTokens.length) continue;
+    for (let i = 0; i + pageTokens.length <= landTokens.length; i += 1) {
+      if (pageTokens.every((token, j) => landTokens[i + j].toLowerCase() === token)) {
+        return landTokens.slice(i, i + pageTokens.length).join(' ');
+      }
+    }
+  }
+  return null;
 }
 
 function resolvePerson(landName: string, h1: string | null, pageText: string): PersonClaim {
   const landHit = personFromLand(landName);
   let fromLand = landHit.name;
+  const landNames = fromLand ? splitLandNames(fromLand) : [];
   const fromPage = pagePerson(h1, pageText, fromLand, landHit.outlet);
-  if (fromLand && fromPage) {
+  if (landNames.length <= 1 && fromLand && fromPage) {
     // The land name often ends with the offer (PL_Andrzej_Duda_Mifix); keep only the part the page confirms.
     const land = tokens(fromLand);
     const page = tokens(fromPage).map((token) => token.toLowerCase());
@@ -631,8 +700,12 @@ function resolvePerson(landName: string, h1: string | null, pageText: string): P
     }
   }
   if (!fromLand && !fromPage) return { ...EMPTY_PERSON };
-  const resolved = collapse(fromLand ?? fromPage ?? '');
-  const conflict = !!fromLand && !!fromPage && personKey(fromLand) !== personKey(fromPage);
+  const confirmed = landNames.length > 1 && fromPage ? confirmedLandName(fromPage, landNames) : null;
+  const resolved = collapse(confirmed ?? fromLand ?? fromPage ?? '');
+  const conflict =
+    landNames.length > 1
+      ? !!fromLand && !!fromPage && !confirmed && personKey(fromLand) !== personKey(fromPage)
+      : !!fromLand && !!fromPage && personKey(fromLand) !== personKey(fromPage);
   return {
     from_land_name: fromLand ? collapse(fromLand) : null,
     from_page_text: fromPage ? collapse(fromPage) : null,
@@ -709,7 +782,13 @@ function figureCaption(cleaned: string, ranges: Array<[number, number]>, offset:
   return match ? collapse(decodeEntities(match[1].replace(TAG_RE, ' '))) : '';
 }
 
-function selectImages(landingFolder: string, cleaned: string, parsed: ParsedTags, resolved: string | null): MaterialImage[] {
+function selectImages(
+  landingFolder: string,
+  cleaned: string,
+  parsed: ParsedTags,
+  resolved: string | null,
+  celebrity: string | null,
+): MaterialImage[] {
   const figureRanges: Array<[number, number]> = [];
   const figureRe = /<figure\b[\s\S]*?<\/figure\s*>/gi;
   let figure: RegExpExecArray | null;
@@ -757,8 +836,9 @@ function selectImages(landingFolder: string, cleaned: string, parsed: ParsedTags
     }
   });
 
+  const mentionNames = splitLandNames(celebrity ?? resolved ?? '');
   const mentions = (candidate: Candidate): boolean =>
-    !!resolved && personMentioned(`${candidate.alt} ${candidate.caption} ${candidate.context}`, resolved);
+    mentionNames.some((name) => personMentioned(`${candidate.alt} ${candidate.caption} ${candidate.context}`, name));
   const content = candidates.filter((candidate) => candidate.kind === 'content');
   const comments = candidates.filter((candidate) => candidate.kind === 'comment');
   const proofs = comments.filter((candidate) => !candidate.avatar);
@@ -813,7 +893,9 @@ function looksLikePerson(name: string): boolean {
 
 function acceptName(name: string, celebrityKey: string | null): boolean {
   if (!looksLikePerson(name)) return false;
-  if (celebrityKey && nameKeyOf(name) === celebrityKey) return false;
+  if (!celebrityKey) return true;
+  const mine = nameKeyOf(name);
+  if (splitLandNames(celebrityKey).some((celebrity) => nameKeyOf(celebrity) === mine)) return false;
   return true;
 }
 

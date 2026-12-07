@@ -15,6 +15,10 @@ export const NANO_GPT_PROFILES = [
   { id: 'mimo-v26-flash', label: 'MiMo V2.6 Flash', model: 'xiaomi/mimo-v2.6-flash' },
   { id: 'deepseek-v41-flash', label: 'DeepSeek V4.1 Flash', model: 'deepseek/deepseek-v4.1-flash' },
   { id: 'qwen38-flash', label: 'Qwen 3.8 Flash', model: 'qwen/qwen3.8-flash' },
+  { id: 'gemini-25-flash-lite', label: 'Gemini 2.5 Flash-Lite', model: 'gemini-2.5-flash-lite' },
+  { id: 'glm-46v', label: 'GLM 4.6V', model: 'z-ai/glm-4.6v' },
+  { id: 'gpt-4o-mini', label: 'GPT-4o mini', model: 'openai/gpt-4o-mini' },
+  { id: 'claude-haiku-55', label: 'Claude Haiku 5.5', model: 'anthropic/claude-haiku-5.5' },
 ] as const;
 
 export type NanoGptProfile = (typeof NANO_GPT_PROFILES)[number];
@@ -50,7 +54,7 @@ export function listAiProfiles(
 ): AiProfileRef[] {
   const profiles: AiProfileRef[] = [];
   if (config.aiMode === 'real' && config.aiApiKey.trim()) profiles.push(DEEPSEEK_PROFILE);
-  if (probe.command && probe.session) profiles.push({ id: 'grok', label: grokLabel(config.grokModel) });
+  // Grok stays resolvable for a stored snapshot, but a new check cannot select it.
   if ((config.qwenApiKey ?? '').trim()) profiles.push(QWEN_PROFILE);
   if ((config.nanoGptApiKey ?? '').trim()) {
     for (const item of NANO_GPT_PROFILES) profiles.push({ id: item.id, label: item.label });

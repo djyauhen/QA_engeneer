@@ -38,6 +38,13 @@ export const OUTLET_SITES: readonly OutletSite[] = [
   { name: 'USA Today', url: 'https://www.usatoday.com', hosts: ['usatoday.com'], phrases: ['USA Today'], tokens: [] },
   { name: 'Le Monde', url: 'https://www.lemonde.fr', hosts: ['lemonde.fr'], phrases: ['Le Monde'], tokens: [] },
   { name: 'Le Figaro', url: 'https://www.lefigaro.fr', hosts: ['lefigaro.fr'], phrases: ['Le Figaro'], tokens: [] },
+  {
+    name: 'Le Journal de Montréal',
+    url: 'https://www.journaldemontreal.com',
+    hosts: ['journaldemontreal.com'],
+    phrases: ['Le Journal de Montréal', 'Journal de Montréal', 'Le Journal de Montreal', 'Journal de Montreal'],
+    tokens: [],
+  },
   { name: 'BFMTV', url: 'https://www.bfmtv.com', hosts: ['bfmtv.com'], phrases: ['BFMTV'], tokens: [] },
   { name: 'El País', url: 'https://elpais.com', hosts: ['elpais.com'], phrases: ['El País', 'El Pais'], tokens: [] },
   { name: 'Corriere della Sera', url: 'https://www.corriere.it', hosts: ['corriere.it'], phrases: ['Corriere della Sera'], tokens: [] },
@@ -68,6 +75,16 @@ export function matchOutlet(text: string): OutletMatch | null {
   return best ? { name: best.site.name, url: best.site.url } : null;
 }
 
+/**
+ * Catalog site for a card. A label is matched alone (hyphens count as spaces).
+ * A missing label is matched only on a pipe-free card name, never on other fields.
+ */
+export function matchNamedOutlet(label: string | null, cardName: string): OutletMatch | null {
+  if (label) return matchOutlet(label.replace(/-/g, ' '));
+  if (cardName.includes('|')) return null;
+  return matchOutlet(cardName);
+}
+
 export function isAllowedOutletUrl(url: string): boolean {
   let parsed: URL;
   try {
@@ -82,10 +99,14 @@ export function isAllowedOutletUrl(url: string): boolean {
   return OUTLET_SITES.some((site) => originKey(new URL(site.url)) === key);
 }
 
+/** Newspaper masthead only. Other phrases stay case-insensitive. */
+const LE_MONDE_PHRASE = 'Le Monde';
+const LE_MONDE_IDIOM = /(?<![\p{L}\p{N}])(?:tout|dans|du|au|de)\s+$/iu;
+
 function scoreSite(text: string, site: OutletSite): number {
   let score = 0;
   for (const host of site.hosts) score += countHosts(text, host) * HOST_WEIGHT;
-  for (const phrase of site.phrases) score += countBounded(text, phrase, true) * PHRASE_WEIGHT;
+  for (const phrase of site.phrases) score += countPhrase(text, phrase) * PHRASE_WEIGHT;
   for (const token of site.tokens) score += countBounded(text, token, false) * TOKEN_WEIGHT;
   return score;
 }
@@ -98,12 +119,34 @@ function earliestAt(text: string, site: OutletSite): number {
     if (index >= 0 && index < at) at = index;
   }
   for (const phrase of site.phrases) {
-    const index = lower.indexOf(phrase.toLowerCase());
+    const index = earliestPhraseAt(text, phrase, lower);
     if (index >= 0 && index < at) at = index;
   }
   for (const token of site.tokens) {
     const index = text.indexOf(token);
     if (index >= 0 && index < at) at = index;
+  }
+  return at;
+}
+
+function countPhrase(text: string, phrase: string): number {
+  if (phrase === LE_MONDE_PHRASE) return leMondeMastheads(text).length;
+  return countBounded(text, phrase, true);
+}
+
+function earliestPhraseAt(text: string, phrase: string, lower: string): number {
+  if (phrase === LE_MONDE_PHRASE) return leMondeMastheads(text)[0] ?? -1;
+  return lower.indexOf(phrase.toLowerCase());
+}
+
+/** Case-sensitive «Le Monde», skipping the idiom tout/dans/du/au/de le monde. */
+function leMondeMastheads(text: string): number[] {
+  const re = /(?<![\p{L}\p{N}])Le Monde(?![\p{L}\p{N}])/gu;
+  const at: number[] = [];
+  for (const match of text.matchAll(re)) {
+    const index = match.index ?? 0;
+    if (LE_MONDE_IDIOM.test(text.slice(0, index))) continue;
+    at.push(index);
   }
   return at;
 }

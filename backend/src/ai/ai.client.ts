@@ -41,7 +41,7 @@ export const DEEPSEEK_CATEGORY_CONCURRENCY = 4;
 const VISION_SYSTEM = [
   'Ты только глаза. Статус PASS, FAIL или N/A не ставь. Отчёт пункта не пиши.',
   'На каждый приложенный кадр — одна запись. ref обязателен и берётся только из labels. Порядок записей — как у кадров.',
-  'visible_text — текст, который читается на кадре: шапка, плашка, форма, аватар. visible_name — имя, написанное на кадре. note — короткое наблюдение на русском, без вердикта.',
+  'visible_text — весь читаемый текст кадра, включая шапку, плашку, форму, аватар и дату на чеке, квитанции, платёжке, скрине банка, выводе или балансе. visible_name — имя, написанное на кадре. note — короткое наблюдение на русском, без вердикта.',
   'person_match — только про человека из main_person_name: match, mismatch или uncertain. Других людей не оценивай.',
   'Если main_person_name задано, на каждом кадре, где видно лицо, ставь person_match против этого имени (match, mismatch или uncertain), даже когда имя не написано на пикселях. Лица не видно — face_visible false и person_match uncertain. Если main_person_name null, person_match не ставь.',
   'Фразу «без визуального осмотра» не пиши.',
@@ -55,7 +55,7 @@ export function grokVisionSystem(): string {
   return [
     'Ты только глаза. Статус PASS, FAIL или N/A не ставь. Отчёт пункта не пиши.',
     'На каждый приложенный кадр — одна запись. ref обязателен и берётся только из labels. Порядок записей — как у кадров.',
-    'visible_text — текст, который читается на кадре: шапка, плашка, форма, аватар. visible_name — имя, написанное на кадре. note — короткое наблюдение на русском, без вердикта.',
+    'visible_text — весь читаемый текст кадра, включая шапку, плашку, форму, аватар и дату на чеке, квитанции, платёжке, скрине банка, выводе или балансе. visible_name — имя, написанное на кадре. note — короткое наблюдение на русском, без вердикта.',
     'person_match — только про человека из main_person_name: match, mismatch или uncertain. Других людей не оценивай.',
     'Если main_person_name задано, на каждом кадре, где видно лицо, ставь person_match против этого имени (match, mismatch или uncertain), даже когда имя не написано на пикселях. Лица не видно — face_visible false и person_match uncertain. Если main_person_name null, person_match не ставь.',
     'Фразу «без визуального осмотра» не пиши.',
@@ -761,6 +761,16 @@ function previewNote(bundle: ReviewBundle, category: number, labels: string[]): 
     }
     return `Пункт 9. Кадров аватаров в этом вызове нет. Пять критериев текста закрой по page_text. ${avatarRules}`;
   }
+  if (category === 8) {
+    const proof = labels.filter((label) => bundle.proofRefs.includes(label));
+    const content = labels.filter((label) => bundle.contentRefs.includes(label));
+    const pages = labels.filter((label) => isPreviewLabel(label) || label === DESKTOP_SHOT);
+    if (!labels.length) {
+      return 'Пункт 8. Кадров чека в этом вызове нет: дату с пикселей не выдумывай и визуальный FAIL не ставь.';
+    }
+    const name = (items: string[]) => (items.length ? items.join(', ') : 'нет');
+    return `Пункт 8. Чеки, квитанции и скрины банка или вывода — ${name(proof)}. Картинки статьи — ${name(content)}. Срезы страницы — ${name(pages)}. Дату операции на этих метках читай с пикселей и из visual_observations.visible_text.`;
+  }
   if (category !== 10) return '';
   const slices = bundle.previewLabels;
   if (slices.length) {
@@ -798,6 +808,8 @@ function outletNote(bundle: ReviewBundle, labels: string[]): string {
 
 function factNote(bundle: ReviewBundle, category: number): string {
   const geo = (bundle.input.countries ?? []).filter(Boolean).join(', ') || 'страницы';
+  const people = bundle.input.factSheet?.people;
+  if (people && people.length > 1 && (category === 3 || category === 4)) return multiPersonFactNote(category, people, geo);
   const person = category === 3 || category === 4 ? bundle.input.factSheet?.person : undefined;
   if (category === 3) {
     if (person) {
@@ -824,6 +836,21 @@ function factNote(bundle: ReviewBundle, category: number): string {
   return '';
 }
 
+function multiPersonFactNote(category: number, people: NonNullable<FactSheet['people']>, geo: string): string {
+  const lines = people.map((item) => {
+    if (!item.person) return `${item.name}: карточки нет, это неподтверждено.`;
+    if (category === 4) {
+      const citizenship = (item.person.citizenship ?? []).join(', ') || 'не указано';
+      return `${item.name}: карточка (${item.person.name}, гражданство: ${citizenship}).`;
+    }
+    return `${item.name}: карточка (${item.person.name}), extract только про это имя.`;
+  });
+  if (category === 3) {
+    return `Категория 3: в названии несколько знаменитостей, у каждой своя карточка. ${lines.join(' ')} Биографию, возраст и должность сверяй только с карточкой того же имени. Карточка одного человека не проверяет другого. Нет карточки — неподтверждено, не FAIL и не противоречие чужому extract. Прямое противоречие карточки этого же имени — FAIL. Чего карточка не говорит — clarifications.`;
+  }
+  return `Категория 4: знаменитости для GEO ${geo} сверяются каждая со своей карточкой. ${lines.join(' ')} Нет карточки — неподтверждено, не FAIL по чужому гражданству. Карточка подтверждает только своё имя.`;
+}
+
 function renderedNote(input: AiInput): string {
   const offerMacro = '{{aio.visit.fields.offer_name.for_visitors}}';
   if (input.previewPageText) return 'page_text — видимый текст страницы landing_preview_url, уже снятый нашим браузером.';
@@ -835,13 +862,16 @@ function renderedNote(input: AiInput): string {
 
 function correspondenceNote(bundle: ReviewBundle, labels: string[]): string {
   const personName = bundle.input.person?.from_land_name?.trim() || bundle.input.person?.resolved?.trim() || '';
-  if (personName && labels.length) {
-    return `Персонаж из названия ленда — «${personName}». Это имя должно быть в page_text. ${labels.join(', ')} — фото, приложенные сразу после этого сообщения (срезы preview, desktop или файлы картинок вроде I1). Сверь лицо и подпись. Если page_text подаёт человека как гостя, читателя или пользователя платформы, не FAIL и верни метку в guest_refs.`;
+  if (!personName) return '';
+  const names = personName.split(' + ').map((part) => part.trim()).filter((part) => part.length > 0);
+  const lead =
+    names.length > 1
+      ? `Персонажи из названия ленда — ${names.map((name) => `«${name}»`).join(', ')}. Каждое из этих имён — отдельная опорная знаменитость. Строка «${names.join(' + ')}» целиком в page_text не обязательна. Гость — человек, которого нет в этом списке.`
+      : `Персонаж из названия ленда — «${personName}». Это имя должно быть в page_text.`;
+  if (labels.length) {
+    return `${lead} ${labels.join(', ')} — фото, приложенные сразу после этого сообщения (срезы preview, desktop или файлы картинок вроде I1). Сверь лицо и подпись. Если page_text подаёт человека как гостя, читателя или пользователя платформы, не FAIL и верни метку в guest_refs.`;
   }
-  if (personName) {
-    return `Персонаж из названия ленда — «${personName}». Это имя должно быть в page_text. Вложения нет, лицо не выдумывай, guest_refs оставь пустым.`;
-  }
-  return '';
+  return `${lead} Вложения нет, лицо не выдумывай, guest_refs оставь пустым.`;
 }
 
 function commentNote(bundle: ReviewBundle, labels: string[]): string {

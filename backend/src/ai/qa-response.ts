@@ -318,8 +318,9 @@ export interface ImageCheckBuildInput {
 
 function samePersonName(visible: string, celebrity: string): boolean {
   const left = normalizeWhitespace(visible).toLocaleLowerCase();
-  const right = normalizeWhitespace(celebrity).toLocaleLowerCase();
-  return left.length > 0 && left === right;
+  if (!left) return false;
+  const names = celebrity.split(' + ').map((part) => normalizeWhitespace(part).toLocaleLowerCase()).filter(Boolean);
+  return names.some((name) => name === left);
 }
 
 /**

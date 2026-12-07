@@ -118,6 +118,47 @@ describe('fact sheet parsing', () => {
     await expect(loadFactSheet({ person: 'x', checkDate: '2026-10-27' }, fetchImpl)).resolves.toMatchObject({ person: null });
   });
 
+  it('looks up each land celebrity alone and leaves a miss unconfirmed', async () => {
+    const calls: string[] = [];
+    const fetchImpl: typeof fetch = async (url) => {
+      const href = String(url);
+      calls.push(href);
+      if (href.includes('page/summary') && href.includes('Guy_Lalibert')) {
+        return new Response(
+          JSON.stringify({
+            type: 'standard',
+            title: 'Guy Laliberté',
+            description: 'Canadian businessman',
+            extract: 'Guy Laliberté is a Canadian businessman.',
+            content_urls: { desktop: { page: 'https://en.wikipedia.org/wiki/Guy_Laliberté' } },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      if (href.includes('frankfurter.app')) {
+        return new Response(JSON.stringify({ base: 'USD', date: '2026-10-24', rates: { CAD: 1.4 } }), { status: 200 });
+      }
+      if (href.includes('jsdelivr.net')) {
+        return new Response(JSON.stringify({ date: '2026-10-27', usd: { cad: 1.36 } }), { status: 200 });
+      }
+      return new Response('no', { status: 404 });
+    };
+    const sheet = await loadFactSheet(
+      { person: null, people: ['Guy Laliberté', 'Pierre-Yves McSween'], checkDate: '2026-10-27' },
+      fetchImpl,
+    );
+    expect(sheet.person).toBeNull();
+    expect(sheet.people).toEqual([
+      expect.objectContaining({
+        name: 'Guy Laliberté',
+        person: expect.objectContaining({ name: 'Guy Laliberté', description: 'Canadian businessman' }),
+      }),
+      { name: 'Pierre-Yves McSween', person: null },
+    ]);
+    expect(calls.some((href) => href.includes('Guy') && href.includes('McSween'))).toBe(false);
+    expect(calls.filter((href) => href.includes('frankfurter.app'))).toHaveLength(1);
+  });
+
   it('fills citizenship and positions from fixture JSON and drops deprecated claims', () => {
     const citizenship = readEntityIds({
       claims: {

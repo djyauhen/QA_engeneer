@@ -55,18 +55,6 @@ export class ApiService {
     return this.http.get<{ profiles: AiProfileChoice[] }>(this.url('/ai/profiles'));
   }
 
-  grokStatus(): Observable<{ connected: boolean }> {
-    return this.http.get<{ connected: boolean }>(this.url('/admin/grok'));
-  }
-
-  grokLogin(): Observable<{ url: string; code: string }> {
-    return this.http.post<{ url: string; code: string }>(this.url('/admin/grok/login'), {});
-  }
-
-  grokLogout(): Observable<{ ok: true }> {
-    return this.http.post<{ ok: true }>(this.url('/admin/grok/logout'), {});
-  }
-
   check(checkId: string): Observable<CheckView> {
     return this.http.get<CheckView>(this.url(`/checks/${encodeURIComponent(checkId)}`));
   }

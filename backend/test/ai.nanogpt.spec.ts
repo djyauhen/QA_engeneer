@@ -115,6 +115,78 @@ describe('NanoGPT chat body', () => {
     expect(plain.reasoning_effort).toBeUndefined();
   });
 
+  it('keeps reasoning_effort low for GLM 5.3 Flash', async () => {
+    const calls: Array<{ init?: RequestInit }> = [];
+    const fetchImpl: typeof fetch = async (_url, init) => {
+      calls.push({ init });
+      return new Response(JSON.stringify(passBody()), { status: 200, headers: { 'content-type': 'application/json' } });
+    };
+    const exposed = new ExposedNano(nanoConfig(), 'z-ai/glm-5.3-flash', fetchImpl);
+    await exposed.send({
+      model: 'deepseek-v4-pro',
+      stream: false,
+      thinking: { type: 'enabled' },
+      reasoning_effort: 'low',
+      temperature: 0,
+      max_tokens: 10,
+      messages: [{ role: 'user', content: 'JSON' }],
+    });
+    const body = JSON.parse(String(calls[0]?.init?.body)) as { model?: string; reasoning_effort?: string };
+    expect(body.model).toBe('z-ai/glm-5.3-flash');
+    expect(body.reasoning_effort).toBe('low');
+  });
+
+  it('reads string content, joins text parts, and uses reasoning only when content is empty', async () => {
+    const verdict = '{"status":"PASS","note":"from-reasoning","findings":[]}';
+    const cases: Array<{ message: Record<string, unknown>; expected: string }> = [
+      {
+        message: { role: 'assistant', content: verdict, reasoning: '{"status":"FAIL","note":"ignore","findings":[]}' },
+        expected: verdict,
+      },
+      {
+        message: { role: 'assistant', content: '', reasoning: `thought ${verdict} done` },
+        expected: verdict,
+      },
+      {
+        message: { role: 'assistant', content: null, reasoning_content: verdict },
+        expected: verdict,
+      },
+      {
+        message: {
+          role: 'assistant',
+          content: [
+            { type: 'text', text: '{"status":"PASS",' },
+            { type: 'text', text: '"note":"parts","findings":[]}' },
+          ],
+          reasoning: verdict,
+        },
+        expected: '{"status":"PASS","note":"parts","findings":[]}',
+      },
+      {
+        message: { role: 'assistant', content: '   ', reasoning: 'no json here' },
+        expected: '',
+      },
+    ];
+    for (const item of cases) {
+      const fetchImpl: typeof fetch = async () =>
+        new Response(JSON.stringify({ choices: [{ message: item.message }] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      const exposed = new ExposedNano(nanoConfig(), 'z-ai/glm-5.3-flash', fetchImpl);
+      const seen = await exposed.send({
+        model: 'deepseek-v4-pro',
+        stream: false,
+        thinking: { type: 'enabled' },
+        reasoning_effort: 'low',
+        temperature: 0,
+        max_tokens: 10,
+        messages: [{ role: 'user', content: 'JSON' }],
+      });
+      expect(seen.content).toBe(item.expected);
+    }
+  });
+
   it('throws the status without the response body or the key', async () => {
     const fetchImpl: typeof fetch = async () => new Response(`denied ${NANO_KEY}`, { status: 401 });
     const exposed = new ExposedNano(nanoConfig(), MODEL, fetchImpl);

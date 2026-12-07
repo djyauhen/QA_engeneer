@@ -65,7 +65,11 @@ export interface AiProfileRef {
     | 'glm-53-flash'
     | 'mimo-v26-flash'
     | 'deepseek-v41-flash'
-    | 'qwen38-flash';
+    | 'qwen38-flash'
+    | 'gemini-25-flash-lite'
+    | 'glm-46v'
+    | 'gpt-4o-mini'
+    | 'claude-haiku-55';
   label: string;
 }
 
