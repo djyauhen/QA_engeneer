@@ -190,16 +190,27 @@ describe('NanoGPT chat body', () => {
   it('throws the status without the response body or the key', async () => {
     const fetchImpl: typeof fetch = async () => new Response(`denied ${NANO_KEY}`, { status: 401 });
     const exposed = new ExposedNano(nanoConfig(), MODEL, fetchImpl);
-    await expect(
-      exposed.send({
+    const caught = await exposed
+      .send({
         model: 'deepseek-v4-pro',
         stream: false,
         thinking: { type: 'enabled' },
         temperature: 0,
         max_tokens: 10,
         messages: [{ role: 'user', content: 'JSON' }],
-      }),
-    ).rejects.toMatchObject({ name: 'NanoGptHttpError', status: 401, message: 'NanoGptHttpError' });
+      })
+      .then(
+        () => {
+          throw new Error('expected http error');
+        },
+        (error: unknown) => error,
+      );
+    expect(caught).toMatchObject({ name: 'NanoGptHttpError', status: 401, message: 'NanoGptHttpError' });
+    expect(JSON.stringify(caught)).not.toContain(NANO_KEY);
+    expect(JSON.stringify(caught)).not.toContain('denied');
+    expect(caught).not.toHaveProperty('apiMessage');
+    expect(caught).not.toHaveProperty('code');
+    expect(caught).not.toHaveProperty('param');
   });
 
   it.each(['openai/gpt-4o-mini', 'gemini-2.5-flash-lite', 'z-ai/glm-4.6v', 'anthropic/claude-haiku-5.5'])(
@@ -219,8 +230,18 @@ describe('NanoGPT chat body', () => {
       const expectedWebp = `data:image/jpeg;base64,${webpJpeg.toString('base64')}`;
       const expectedGif = `data:image/jpeg;base64,${gifJpeg.toString('base64')}`;
       const seen: string[] = [];
+      const jpegBytes = Buffer.from('JPEGBYTES', 'base64');
+      const pngBytes = Buffer.from('AAAA', 'base64');
       const decode = async (bytes: Buffer) => {
         const raw = bytes.toString('utf8');
+        if (bytes.equals(jpegBytes)) {
+          seen.push('jpeg');
+          return 'keep' as const;
+        }
+        if (bytes.equals(pngBytes)) {
+          seen.push('png');
+          return 'keep' as const;
+        }
         seen.push(raw);
         if (raw === 'webp-bytes') return webpJpeg;
         if (raw === 'gif-bytes') return gifJpeg;
@@ -247,14 +268,19 @@ describe('NanoGPT chat body', () => {
         max_tokens: 10,
         messages: [{ role: 'user', content }],
       });
-      expect(seen).toEqual(['webp-bytes', 'gif-bytes']);
+      expect(seen).toEqual(['jpeg', 'png', 'webp-bytes', 'gif-bytes']);
       expect(jpegPart.image_url.url).toBe(jpegUrl);
       expect(pngPart.image_url.url).toBe(pngUrl);
       expect(webpPart.image_url.url).toBe(webpUrl);
       expect(gifPart.image_url.url).toBe(gifUrl);
       const body = JSON.parse(String(calls[0]?.init?.body)) as Record<string, unknown>;
       assertNanoBody(body, model);
-      expect(body.reasoning_effort).toBe('low');
+      if (model === 'openai/gpt-4o-mini' || model === 'gemini-2.5-flash-lite') {
+        expect(body.reasoning_effort).toBeUndefined();
+        expect(JSON.stringify(body)).not.toContain('reasoning_effort');
+      } else {
+        expect(body.reasoning_effort).toBe('low');
+      }
       if (model === 'openai/gpt-4o-mini') {
         expect(body.max_tokens).toBe(12288);
         expect(body.response_format).toEqual({ type: 'json_object' });
@@ -273,6 +299,47 @@ describe('NanoGPT chat body', () => {
     },
   );
 
+  it('posts jpeg data urls when the decoder returns a buffer for jpeg and png', async () => {
+    const calls: Array<{ init?: RequestInit }> = [];
+    const fetchImpl: typeof fetch = async (_url, init) => {
+      calls.push({ init });
+      return new Response(JSON.stringify(passBody()), { status: 200, headers: { 'content-type': 'application/json' } });
+    };
+    const jpegOut = Buffer.from('resized-jpeg');
+    const pngOut = Buffer.from('resized-png');
+    const jpegUrl = `data:image/jpeg;base64,${Buffer.from('in-jpeg').toString('base64')}`;
+    const pngUrl = `data:image/png;base64,${Buffer.from('in-png').toString('base64')}`;
+    const expectedJpeg = `data:image/jpeg;base64,${jpegOut.toString('base64')}`;
+    const expectedPng = `data:image/jpeg;base64,${pngOut.toString('base64')}`;
+    const decode = async (bytes: Buffer) => {
+      const raw = bytes.toString('utf8');
+      if (raw === 'in-jpeg') return jpegOut;
+      if (raw === 'in-png') return pngOut;
+      throw new Error(`decoder saw ${raw}`);
+    };
+    const jpegPart = { type: 'image_url' as const, image_url: { url: jpegUrl } };
+    const pngPart = { type: 'image_url' as const, image_url: { url: pngUrl } };
+    const exposed = new ExposedNano(nanoConfig(), 'openai/gpt-4o-mini', fetchImpl, decode);
+    await exposed.send({
+      model: 'deepseek-v4-pro',
+      stream: false,
+      thinking: { type: 'enabled' },
+      reasoning_effort: 'low',
+      temperature: 0,
+      max_tokens: 10,
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'JSON look' }, jpegPart, pngPart] }],
+    });
+    expect(jpegPart.image_url.url).toBe(jpegUrl);
+    expect(pngPart.image_url.url).toBe(pngUrl);
+    const body = JSON.parse(String(calls[0]?.init?.body)) as { messages: Array<{ role: string; content: unknown }> };
+    const user = body.messages.find((message) => message.role === 'user');
+    expect(user?.content).toEqual([
+      { type: 'text', text: 'JSON look' },
+      { type: 'image_url', image_url: { url: expectedJpeg } },
+      { type: 'image_url', image_url: { url: expectedPng } },
+    ]);
+  });
+
   it('leaves one data url unchanged when that buffer does not decode', async () => {
     const calls: Array<{ init?: RequestInit }> = [];
     const fetchImpl: typeof fetch = async (_url, init) => {
@@ -280,17 +347,19 @@ describe('NanoGPT chat body', () => {
       return new Response(JSON.stringify(passBody()), { status: 200, headers: { 'content-type': 'application/json' } });
     };
     const good = Buffer.from('good-jpeg');
+    const jpegUrl = `data:image/jpeg;base64,${Buffer.from('bad-jpeg').toString('base64')}`;
     const webpUrl = `data:image/webp;base64,${Buffer.from('good-webp').toString('base64')}`;
     const gifUrl = `data:image/gif;base64,${Buffer.from('bad-gif').toString('base64')}`;
     const decode = async (bytes: Buffer) => {
       const raw = bytes.toString('utf8');
-      if (raw === 'bad-gif') throw new Error('not an image');
+      if (raw === 'bad-gif' || raw === 'bad-jpeg') throw new Error('not an image');
       if (raw === 'good-webp') return good;
       throw new Error(`decoder saw ${raw}`);
     };
+    const jpegPart = { type: 'image_url' as const, image_url: { url: jpegUrl } };
     const webpPart = { type: 'image_url' as const, image_url: { url: webpUrl } };
     const gifPart = { type: 'image_url' as const, image_url: { url: gifUrl } };
-    const content = [{ type: 'text' as const, text: 'JSON' }, webpPart, gifPart];
+    const content = [{ type: 'text' as const, text: 'JSON' }, jpegPart, webpPart, gifPart];
     const exposed = new ExposedNano(nanoConfig(), 'openai/gpt-4o-mini', fetchImpl, decode);
     await expect(
       exposed.send({
@@ -304,12 +373,80 @@ describe('NanoGPT chat body', () => {
       }),
     ).resolves.toEqual(expect.objectContaining({ content: expect.stringContaining('"status":"PASS"') }));
     expect(calls).toHaveLength(1);
+    expect(jpegPart.image_url.url).toBe(jpegUrl);
     expect(webpPart.image_url.url).toBe(webpUrl);
     expect(gifPart.image_url.url).toBe(gifUrl);
     const posted = String(calls[0]?.init?.body);
     expect(posted).toContain(`data:image/jpeg;base64,${good.toString('base64')}`);
+    expect(posted).toContain(jpegUrl);
     expect(posted).toContain(gifUrl);
     expect(posted).not.toContain('image/webp');
+  });
+
+  it('keeps a truncated api message and drops one that contains the key', async () => {
+    const tail = 'TAIL_ABSENT';
+    const message = `${'u'.repeat(160)}${tail}`;
+    const request = {
+      model: 'deepseek-v4-pro',
+      stream: false as const,
+      thinking: { type: 'enabled' as const },
+      temperature: 0,
+      max_tokens: 10,
+      messages: [{ role: 'user' as const, content: 'JSON' }],
+    };
+    const fetchImpl: typeof fetch = async () =>
+      new Response(
+        JSON.stringify({
+          error: { message, code: 'unsupported_parameter', param: 'reasoning_effort' },
+        }),
+        { status: 400, headers: { 'content-type': 'application/json' } },
+      );
+    const exposed = new ExposedNano(nanoConfig(), MODEL, fetchImpl);
+    const caught = await exposed.send(request).then(
+      () => {
+        throw new Error('expected http error');
+      },
+      (error: unknown) => error,
+    );
+    expect(caught).toMatchObject({
+      name: 'NanoGptHttpError',
+      message: 'NanoGptHttpError',
+      status: 400,
+      code: 'unsupported_parameter',
+      param: 'reasoning_effort',
+      apiMessage: 'u'.repeat(160),
+    });
+    const apiMessage = (caught as { apiMessage?: string }).apiMessage ?? '';
+    expect(apiMessage).toHaveLength(160);
+    expect(apiMessage).not.toContain(tail);
+    expect(JSON.stringify(caught)).not.toContain(tail);
+
+    const leaked = `rejected ${NANO_KEY} now`;
+    const fetchLeak: typeof fetch = async () =>
+      new Response(
+        JSON.stringify({
+          error: { message: leaked, code: 'unsupported_parameter', param: 'reasoning_effort' },
+        }),
+        { status: 400, headers: { 'content-type': 'application/json' } },
+      );
+    const exposedLeak = new ExposedNano(nanoConfig(), MODEL, fetchLeak);
+    const secretError = await exposedLeak.send(request).then(
+      () => {
+        throw new Error('expected http error');
+      },
+      (error: unknown) => error,
+    );
+    expect(secretError).toMatchObject({
+      name: 'NanoGptHttpError',
+      message: 'NanoGptHttpError',
+      status: 400,
+      code: 'unsupported_parameter',
+      param: 'reasoning_effort',
+    });
+    expect(secretError).not.toHaveProperty('apiMessage');
+    expect(JSON.stringify(secretError)).not.toContain(NANO_KEY);
+    expect(JSON.stringify(secretError)).not.toContain('rejected');
+    expect(String((secretError as Error).message)).not.toContain(NANO_KEY);
   });
 });
 

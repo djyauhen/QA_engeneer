@@ -10,29 +10,64 @@ import {
 /**
  * One client for every NanoGPT profile. The model id is the catalog id for
  * that profile, not the DeepSeek or the unused NANO_GPT_* thinking models.
- * jpeg and png image_url parts are copied as-is. webp and gif are re-encoded
- * to jpeg in the NanoGPT body only; a decode miss leaves that URL unchanged.
- * DeepSeek sends reasoning_effort "low".
- * Qwen 3.7 Flash, Qwen 3.8 Flash, and MiMo V2.6 Flash only accept none or high,
- * and a rejected level fails every checklist call. Those three get none.
- * GLM 5.3 Flash keeps low: none is rejected. String content wins.
- * Empty content falls back to the JSON object in reasoning. Text parts are joined.
- * enable_thinking is not sent.
+ * png, jpeg, jpg, webp, and gif data URLs are decoded for the NanoGPT body only.
+ * jpeg and png whose longest side is at or under 1500 px stay as sent. A longer
+ * side is rotated from EXIF and resized inside 1500 px, then stored as JPEG.
+ * webp and gif are always re-encoded to JPEG, and resized the same way when
+ * longer than 1500 px. A decode miss leaves that URL. https URLs stay.
+ * DeepSeek sends reasoning_effort "low". GPT-4o mini and Gemini 2.5 Flash-Lite
+ * omit the field: both reject "low" and "none". Qwen 3.7 Flash, Qwen 3.8 Flash,
+ * and MiMo V2.6 Flash only accept none or high, and a rejected level fails every
+ * checklist call. Those three get none. GLM 5.3 Flash keeps low: none is rejected.
+ * DeepSeek V4.1 Flash, GLM 4.6V, and Claude Haiku 5.5 keep low.
+ * String content wins. Empty content falls back to the JSON object in reasoning.
+ * Text parts are joined. enable_thinking is not sent. thinking is not copied.
  */
 
-/** Turns one image buffer into JPEG bytes. Tests inject a stub so they need no real webp. */
-export type NanoImageDecoder = (bytes: Buffer) => Buffer | Promise<Buffer>;
+/** JPEG bytes replace the data URL. 'keep' leaves it. A throw or any other value is a miss. */
+export type NanoImageDecoder = (bytes: Buffer) => Buffer | 'keep' | Promise<Buffer | 'keep'>;
 
-const WEBP_OR_GIF_DATA = /^data:image\/(webp|gif);base64,([A-Za-z0-9+/=]*)$/i;
+const NANO_IMAGE_DATA = /^data:image\/(png|jpeg|jpg|webp|gif);base64,([A-Za-z0-9+/=]*)$/i;
+const NANO_IMAGE_MAX_SIDE = 1500;
 
-function sharpNanoJpeg(bytes: Buffer): Promise<Buffer> {
-  return sharp(bytes).jpeg().toBuffer();
+async function sharpNanoJpeg(bytes: Buffer): Promise<Buffer | 'keep'> {
+  const meta = await sharp(bytes).metadata();
+  let width = meta.width;
+  let height = meta.height;
+  if (width == null || height == null || width < 1 || height < 1) {
+    throw new Error('image dimensions');
+  }
+  const orientation = meta.orientation;
+  if (typeof orientation === 'number' && orientation >= 5 && orientation <= 8) {
+    const storedWidth = width;
+    width = height;
+    height = storedWidth;
+  }
+  const format = meta.format;
+  const longest = Math.max(width, height);
+  if ((format === 'jpeg' || format === 'png') && longest <= NANO_IMAGE_MAX_SIDE) return 'keep';
+  if (format !== 'jpeg' && format !== 'png' && format !== 'webp' && format !== 'gif') {
+    throw new Error('image format');
+  }
+  if (longest > NANO_IMAGE_MAX_SIDE) {
+    return sharp(bytes)
+      .rotate()
+      .resize({
+        width: NANO_IMAGE_MAX_SIDE,
+        height: NANO_IMAGE_MAX_SIDE,
+        fit: 'inside',
+        withoutEnlargement: true,
+      })
+      .jpeg({ quality: 80 })
+      .toBuffer();
+  }
+  return sharp(bytes).jpeg({ quality: 80 }).toBuffer();
 }
 
 /**
- * Copy of the chat messages for the NanoGPT POST. jpeg and png stay.
- * webp and gif become data:image/jpeg when the decoder accepts the bytes.
- * One bad buffer stays as sent and does not reject the rest.
+ * Copy of the chat messages for the NanoGPT POST.
+ * A Buffer becomes a jpeg data URL. 'keep', a throw, an empty buffer, or any
+ * other return leaves that URL. One miss does not reject the rest.
  */
 export async function rewriteNanoGptImageUrls(
   messages: DeepSeekChatRequest['messages'],
@@ -57,7 +92,12 @@ async function rewriteMessageImages<T>(message: T, decode: NanoImageDecoder): Pr
       parts.push(part);
       continue;
     }
-    const next = await jpegDataUrl(url, decode);
+    let next = url;
+    try {
+      next = await jpegDataUrl(url, decode);
+    } catch {
+      next = url;
+    }
     if (next === url) {
       parts.push(part);
       continue;
@@ -79,16 +119,20 @@ function imageUrlOf(part: unknown): string | null {
 }
 
 async function jpegDataUrl(url: string, decode: NanoImageDecoder): Promise<string> {
-  const match = WEBP_OR_GIF_DATA.exec(url);
+  const match = NANO_IMAGE_DATA.exec(url);
   if (!match) return url;
   try {
-    const jpeg = await decode(Buffer.from(match[2], 'base64'));
-    if (!Buffer.isBuffer(jpeg) || jpeg.length === 0) return url;
-    return `data:image/jpeg;base64,${jpeg.toString('base64')}`;
+    const decoded = await decode(Buffer.from(match[2], 'base64'));
+    if (decoded === 'keep') return url;
+    if (!Buffer.isBuffer(decoded) || decoded.length === 0) return url;
+    return `data:image/jpeg;base64,${decoded.toString('base64')}`;
   } catch {
     return url;
   }
 }
+
+/** These catalog ids reject reasoning_effort entirely, including "low" and "none". */
+const OMIT_REASONING_EFFORT = new Set(['openai/gpt-4o-mini', 'gemini-2.5-flash-lite']);
 
 /** These catalog ids reject reasoning_effort "low" with HTTP 400. */
 const REASONING_NONE_OR_HIGH = new Set([
@@ -126,6 +170,7 @@ function nanoReasoningEffort(
   effort: DeepSeekChatRequest['reasoning_effort'],
 ): DeepSeekChatRequest['reasoning_effort'] | undefined {
   if (effort == null) return undefined;
+  if (OMIT_REASONING_EFFORT.has(model)) return undefined;
   if (!REASONING_NONE_OR_HIGH.has(model)) return effort;
   return effort === 'high' ? 'high' : 'none';
 }
@@ -170,7 +215,7 @@ export class NanoGptAiClient extends DeepSeekAiClient {
       body: JSON.stringify(payload),
       signal: AbortSignal.timeout(CATEGORY_TIMEOUT_MS),
     });
-    if (!response.ok) throw httpError(response.status);
+    if (!response.ok) throw await nanoHttpError(response, this.config.nanoGptApiKey);
     let json: unknown;
     try {
       json = await response.json();
@@ -191,11 +236,99 @@ function sdkConfig(config: AppConfig): AppConfig {
   return { ...config, aiApiKey: 'nanogpt-sdk-unused' };
 }
 
-function httpError(status: number): Error {
+const HTTP_ERROR_BODY_LIMIT = 2048;
+const API_ERROR_CODE = /^[a-z0-9_]{1,40}$/i;
+const API_ERROR_PARAM = /^[A-Za-z0-9_.-]{1,64}$/;
+
+interface SanitizedApiError {
+  code?: string;
+  param?: string;
+  apiMessage?: string;
+}
+
+function httpError(status: number, fields: SanitizedApiError = {}): Error {
   const error = new Error('NanoGptHttpError');
   error.name = 'NanoGptHttpError';
-  Object.assign(error, { status });
+  const extra: SanitizedApiError = {};
+  if (fields.code) extra.code = fields.code;
+  if (fields.param) extra.param = fields.param;
+  if (fields.apiMessage) extra.apiMessage = fields.apiMessage;
+  Object.assign(error, { status, ...extra });
   return error;
+}
+
+async function nanoHttpError(response: Response, apiKey: string): Promise<Error> {
+  let raw = '';
+  try {
+    raw = await readBodyPrefix(response, HTTP_ERROR_BODY_LIMIT);
+  } catch {
+    raw = '';
+  }
+  return httpError(response.status, sanitizeApiError(raw, apiKey));
+}
+
+async function readBodyPrefix(response: Response, limit: number): Promise<string> {
+  const stream = response.body;
+  if (!stream) return '';
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (total < limit) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      const room = limit - total;
+      chunks.push(value.byteLength > room ? value.subarray(0, room) : value);
+      total += Math.min(value.byteLength, room);
+    }
+  } finally {
+    try {
+      await reader.cancel();
+    } catch {
+      // The prefix is enough for the sanitized fields.
+    }
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+function sanitizeApiError(raw: string, apiKey: string): SanitizedApiError {
+  let json: unknown;
+  try {
+    json = JSON.parse(raw);
+  } catch {
+    return {};
+  }
+  const source = apiErrorSource(json);
+  if (!source) return {};
+  const fields: SanitizedApiError = {};
+  if (typeof source.code === 'string' && API_ERROR_CODE.test(source.code)) fields.code = source.code;
+  if (typeof source.param === 'string' && API_ERROR_PARAM.test(source.param)) fields.param = source.param;
+  const apiMessage = sanitizeApiMessage(source.message, apiKey);
+  if (apiMessage) fields.apiMessage = apiMessage;
+  return fields;
+}
+
+function apiErrorSource(json: unknown): Record<string, unknown> | null {
+  if (!json || typeof json !== 'object' || Array.isArray(json)) return null;
+  const record = json as Record<string, unknown>;
+  const nested = record.error;
+  if (nested && typeof nested === 'object' && !Array.isArray(nested)) return nested as Record<string, unknown>;
+  return record;
+}
+
+function sanitizeApiMessage(value: unknown, apiKey: string): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const cleaned = value.replace(/[\u0000-\u001F\u007F]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!cleaned || textHasSecret(cleaned, apiKey)) return undefined;
+  const truncated = cleaned.slice(0, 160);
+  if (textHasSecret(truncated, apiKey)) return undefined;
+  return truncated;
+}
+
+function textHasSecret(text: string, apiKey: string): boolean {
+  if (text.includes('Bearer') || text.includes('data:image') || text.includes('sk-')) return true;
+  return Boolean(apiKey) && text.includes(apiKey);
 }
 
 function firstChoice(json: unknown): { message?: NanoGptMessage } | null {
