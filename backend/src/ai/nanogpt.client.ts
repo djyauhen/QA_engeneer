@@ -9,9 +9,18 @@ import {
 /**
  * One client for every NanoGPT profile. The model id is the catalog id for
  * that profile, not the DeepSeek or the unused NANO_GPT_* thinking models.
- * image_url parts are copied as-is. reasoning_effort is forwarded when the
- * DeepSeek request already has it. enable_thinking is not sent.
+ * image_url parts are copied as-is. DeepSeek sends reasoning_effort "low".
+ * Qwen 3.7 Flash, Qwen 3.8 Flash, and MiMo V2.6 Flash only accept none or high,
+ * and a rejected level fails every checklist call. Those three get none.
+ * enable_thinking is not sent.
  */
+
+/** These catalog ids reject reasoning_effort "low" with HTTP 400. */
+const REASONING_NONE_OR_HIGH = new Set([
+  'qwen/qwen3.7-flash',
+  'xiaomi/mimo-v2.6-flash',
+  'qwen/qwen3.8-flash',
+]);
 export function nanoGptChatBody(
   request: DeepSeekChatRequest,
   model: string,
@@ -32,8 +41,18 @@ export function nanoGptChatBody(
     response_format: { type: 'json_object' as const },
     messages: withJsonWord(request.messages),
   };
-  if (request.reasoning_effort == null) return body;
-  return { ...body, reasoning_effort: request.reasoning_effort };
+  const reasoning = nanoReasoningEffort(model, request.reasoning_effort);
+  if (reasoning == null) return body;
+  return { ...body, reasoning_effort: reasoning };
+}
+
+function nanoReasoningEffort(
+  model: string,
+  effort: DeepSeekChatRequest['reasoning_effort'],
+): DeepSeekChatRequest['reasoning_effort'] | undefined {
+  if (effort == null) return undefined;
+  if (!REASONING_NONE_OR_HIGH.has(model)) return effort;
+  return effort === 'high' ? 'high' : 'none';
 }
 
 export class NanoGptAiClient extends DeepSeekAiClient {
