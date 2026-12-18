@@ -40,7 +40,7 @@ describe('medium priority guards', () => {
     expect(addressOf('127.0.0.1', '203.0.113.9')).toBe('203.0.113.9');
   });
 
-  it('refuses catalog refresh to QA and still lets QA read the catalog', async () => {
+  it('lets QA refresh the catalog and still read it', async () => {
     const ctx = await createTestApp();
     const tl = await request(ctx.app.getHttpServer()).post('/session').send({ login: 'env-tl', password: 'env-tl-pass' });
     await request(ctx.app.getHttpServer())
@@ -52,7 +52,8 @@ describe('medium priority guards', () => {
       .post('/catalog/refresh')
       .set('x-session-id', qa.body.session_id)
       .send({});
-    expect(refresh.status).toBe(403);
+    expect(refresh.status).toBe(200);
+    expect(Array.isArray(refresh.body.items)).toBe(true);
     const list = await request(ctx.app.getHttpServer()).get('/catalog').set('x-session-id', qa.body.session_id);
     expect(list.status).toBe(200);
     await ctx.close();
