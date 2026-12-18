@@ -18,6 +18,9 @@ export const LOGIN_MAX_FAILURES = 10;
 export const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 
 export const CATALOG_REFRESH_MS = 10 * 60 * 1000;
+/** Unpacked check directories stay this long, then the file sweep may delete them. */
+export const WORKDIR_KEEP_MS = 24 * 60 * 60 * 1000;
+export const WORKDIR_SWEEP_MS = 60 * 60 * 1000;
 export const PART_ATTEMPTS = 3;
 export const CATALOG_LIMIT = 300;
 export const AIO_PAGE_LIMIT = 50;

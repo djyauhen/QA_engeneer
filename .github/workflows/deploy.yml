@@ -122,6 +122,11 @@ jobs:
           name: release
           path: release
 
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
       - name: Start SSH agent
         uses: webfactory/ssh-agent@v0.9.0
         with:
@@ -151,10 +156,13 @@ jobs:
             find release -maxdepth 4 -type f | head -n 50
             exit 1
           fi
+          # Install on the runner. npm ci on the VPS is SIGKILL'd (exit 137) when memory runs out.
+          ( cd "$root/backend" && npm ci --omit=dev )
           ssh_cmd="ssh -p ${DEPLOY_PORT} -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=20"
           $ssh_cmd "${DEPLOY_USER}@${DEPLOY_HOST}" mkdir -p -- "$(printf '%q' "$DEPLOY_PATH/backend/dist")" "$(printf '%q' "$DEPLOY_PATH/frontend")"
           rsync -az --delete -e "$ssh_cmd" "$root/backend/dist/" "${DEPLOY_USER}@${DEPLOY_HOST}:${DEPLOY_PATH}/backend/dist/"
           rsync -az -e "$ssh_cmd" "$root/backend/package.json" "$root/backend/package-lock.json" "${DEPLOY_USER}@${DEPLOY_HOST}:${DEPLOY_PATH}/backend/"
+          rsync -az --delete -e "$ssh_cmd" "$root/backend/node_modules/" "${DEPLOY_USER}@${DEPLOY_HOST}:${DEPLOY_PATH}/backend/node_modules/"
           rsync -az --delete -e "$ssh_cmd" "$root/frontend/" "${DEPLOY_USER}@${DEPLOY_HOST}:${DEPLOY_PATH}/frontend/"
           $ssh_cmd "${DEPLOY_USER}@${DEPLOY_HOST}" mkdir -p -- "$(printf '%q' "$DEPLOY_PATH/deploy")"
           rsync -az --delete -e "$ssh_cmd" "$root/deploy/" "${DEPLOY_USER}@${DEPLOY_HOST}:${DEPLOY_PATH}/deploy/"
@@ -170,7 +178,10 @@ jobs:
             echo "Expected Node.js at /usr/bin/node"
             exit 1
           fi
-          npm ci --omit=dev
+          if [ ! -d node_modules/@nestjs/core ]; then
+            echo "Production node_modules were not published"
+            exit 1
+          fi
           if [ ! -f "$deploy_path/deploy/edge.sh" ]; then
             echo "Missing ${deploy_path}/deploy/edge.sh in the release."
             exit 1
