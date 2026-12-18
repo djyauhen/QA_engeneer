@@ -6,7 +6,7 @@ import { ApiService } from '../core/api.service';
 import { catalogSourceLine, normalizeCatalogQuery } from '../core/catalog-query';
 import { errorCode, errorText } from '../core/http-error';
 import { formatTimestamp, inputValue, joinList } from '../core/format';
-import { ROLE_TL, CATALOG_STATUS_CAPTION, COLLISION_TEXT, EMPTY_CATALOG, EMPTY_SEARCH, NOT_IN_CATALOG, PREVIEW_CAPTION, AiProfileChoice, CatalogItem, CatalogPayload, CatalogQuery } from '../core/models';
+import { CATALOG_STATUS_CAPTION, COLLISION_TEXT, EMPTY_CATALOG, EMPTY_SEARCH, NOT_IN_CATALOG, PREVIEW_CAPTION, AiProfileChoice, CatalogItem, CatalogPayload, CatalogQuery } from '../core/models';
 import { SessionStore } from '../core/session.store';
 
 @Component({
@@ -27,11 +27,9 @@ import { SessionStore } from '../core/session.store';
         <label for="search">Поиск</label>
         <input id="search" [value]="query()" (input)="query.set(inputValue($event))" />
       </div>
-      @if (session.role() === tl) {
-        <button type="button" class="secondary" (click)="refresh()" [disabled]="refreshing()" [attr.aria-busy]="refreshing()">
-          Обновить
-        </button>
-      }
+      <button type="button" class="secondary" (click)="refresh()" [disabled]="refreshing()" [attr.aria-busy]="refreshing()">
+        Обновить
+      </button>
       <div class="spacer"></div>
       <div class="launch-actions">
         <div class="field field-model">
@@ -189,7 +187,6 @@ export class LaunchComponent {
   private readonly api = inject(ApiService);
   private readonly router = inject(Router);
   readonly session = inject(SessionStore);
-  readonly tl = ROLE_TL;
   readonly items = signal<CatalogItem[]>([]);
   readonly catalogQuery = signal<CatalogQuery | null>(null);
   readonly refreshedAt = signal<string | null>(null);
