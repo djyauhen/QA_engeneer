@@ -14,7 +14,7 @@ Job `build` (ubuntu-latest, Node.js 22, npm 11.19.0 через Corepack):
 2. `frontend`: переменная `API_BASE_URL` обязана быть `https://` без завершающего слэша и без порта 3000. Дальше `npm ci`, `npm test`, `node scripts/apply-api-base.mjs`, `npm run build`. Сборка обязана оставить `frontend/dist/qa-assistant/browser/index.html`.
 3. В артефакт `release` (хранится 1 день) попадают `backend/package.json`, `backend/package-lock.json`, `backend/dist`, содержимое `frontend/dist/qa-assistant/browser/` и каталог `deploy/` (`edge.sh`, конфиг nginx).
 
-Job `deploy` скачивает артефакт, поднимает SSH-агент с секретом `SSH_PRIVATE_KEY`, записывает host key через `ssh-keyscan` и публикует релиз `rsync` по SSH. На сервере затем `npm ci --omit=dev`, `sudo -n deploy/edge.sh` (сертификат, nginx, firewall) и `systemctl --user restart qa-backend`. Через 3 секунды юнит должен быть в состоянии `active`.
+Job `deploy` скачивает артефакт, ставит Node.js 22 и выполняет `npm ci --omit=dev` на раннере GitHub. Затем поднимает SSH-агент с секретом `SSH_PRIVATE_KEY`, записывает host key через `ssh-keyscan` и публикует релиз `rsync` по SSH, включая `backend/node_modules`. На сервере затем `sudo -n deploy/edge.sh` (сертификат, nginx, firewall) и `systemctl --user restart qa-backend`. Через 3 секунды юнит должен быть в состоянии `active`. `npm ci` на VPS не запускается: на малом объёме памяти ядро убивает процесс (код 137).
 
 Красный тест или отсутствующий `dist/main.js` / `index.html` останавливают выкладку до SSH.
 
@@ -98,7 +98,7 @@ test -x /usr/bin/node
 npm -v
 ```
 
-`/usr/bin/node` должен быть Node.js 22. Workflow вызывает именно этот путь и затем `npm ci --omit=dev` от пользователя `deploy`. `npm` обязан быть в `PATH` этого пользователя (`/usr/bin/npm`).
+`/usr/bin/node` должен быть Node.js 22. Workflow запускает API этим путём. Продакшен-зависимости ставятся на раннере и копируются в `node_modules`; `npm ci` на сервере не выполняется.
 
 Открытые порты: SSH (22 или значение `SSH_PORT`), 80 (только редирект на HTTPS и проверка Let's Encrypt) и 443. Порт 3000 снаружи закрыт: его слушает только `127.0.0.1`. Если firewall уже включён:
 
@@ -331,7 +331,7 @@ EOF
 - `/home/deploy/qa_test/backend/dist/` — `rsync -az --delete` с каталога `dist` артефакта;
 - `/home/deploy/qa_test/backend/package.json`;
 - `/home/deploy/qa_test/backend/package-lock.json`;
-- зависимости продакшена: в `/home/deploy/qa_test/backend` выполняется `npm ci --omit=dev` (каталог `node_modules` пересобирается из lock-файла);
+- зависимости продакшена: `npm ci --omit=dev` на раннере, затем `rsync -az --delete` каталога `node_modules` в `/home/deploy/qa_test/backend/node_modules`;
 - `/home/deploy/qa_test/frontend/` — `rsync -az --delete`, в каталоге остаётся только новый browser-билд;
 - `/home/deploy/qa_test/deploy/` — `edge.sh` и конфиг nginx из артефакта;
 - сайт nginx, сертификат (только если его ещё не было) и правила ufw для порта 3000 — через `sudo -n deploy/edge.sh`.
