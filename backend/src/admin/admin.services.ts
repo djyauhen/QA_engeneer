@@ -5,9 +5,11 @@ import {
   effectiveCatalogQuery,
   parseCatalogQuery,
 } from '../catalog/catalog-query';
-import { CATALOG_QUERY_REPO, COSTS_REPO, RULES_REPO } from '../tokens';
-import { CatalogQueryRepo, CostsRepo, RulesRepo } from '../storage/repos';
+import { CATALOG_QUERY_REPO, CHECK_STATS_REPO, COSTS_REPO, RULES_REPO } from '../tokens';
+import { CatalogQueryRepo, CheckStatsRepo, CostsRepo, RulesRepo } from '../storage/repos';
 import { AdminRules, cloneRules, defaultRules, mergeRules, RulesValidationError } from '../rules/rules';
+import { aggregateCheckStats, CheckStatsReport, statsProfileFromPayload } from './check-stats';
+import { ReportPayload } from '../reports/report.types';
 
 @Injectable()
 export class RulesService {
@@ -68,5 +70,31 @@ export class CostsService {
   async record(usage: Record<string, unknown> | null | undefined): Promise<void> {
     if (!usage || typeof usage !== 'object' || Array.isArray(usage)) return;
     await this.costs.insert({ provider_usage: { ...usage }, recorded_at: new Date().toISOString() });
+  }
+}
+
+@Injectable()
+export class CheckStatsService {
+  constructor(@Inject(CHECK_STATS_REPO) private readonly stats: CheckStatsRepo) {}
+
+  async recordSavedReport(input: {
+    id: string;
+    created_at: string;
+    owner_login: string;
+    payload: ReportPayload;
+  }): Promise<void> {
+    const profile = statsProfileFromPayload(input.payload);
+    await this.stats.insert({
+      id: input.id,
+      created_at: input.created_at,
+      owner_login: input.owner_login,
+      ai_profile_id: profile.id,
+      ai_profile_label: profile.label,
+    });
+  }
+
+  async report(now = new Date()): Promise<CheckStatsReport> {
+    await this.stats.backfillFromReports(now);
+    return aggregateCheckStats(await this.stats.list(), now);
   }
 }

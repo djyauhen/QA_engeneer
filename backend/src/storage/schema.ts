@@ -65,4 +65,12 @@ export const SCHEMA_STATEMENTS: string[] = [
     id UUID PRIMARY KEY,
     body BYTEA NOT NULL
   )`,
+  `CREATE TABLE IF NOT EXISTS check_stats (
+    id UUID PRIMARY KEY,
+    created_at TIMESTAMPTZ NOT NULL,
+    owner_login TEXT NOT NULL,
+    ai_profile_id TEXT NOT NULL,
+    ai_profile_label TEXT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_check_stats_created ON check_stats (created_at)`,
 ];

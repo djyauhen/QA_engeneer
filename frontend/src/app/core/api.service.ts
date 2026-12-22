@@ -7,6 +7,7 @@ import {
   AiProfileChoice,
   CatalogPayload,
   CatalogQuery,
+  CheckStatsReport,
   KeitaroCatalogPayload,
   CheckView,
   ReportListItem,
@@ -117,6 +118,10 @@ export class ApiService {
     return this.http.get<{ usage_reported: false } | { usage_reported: true; provider_usage: Record<string, unknown>[] }>(
       this.url('/admin/costs'),
     );
+  }
+
+  checkStats(): Observable<CheckStatsReport> {
+    return this.http.get<CheckStatsReport>(this.url('/admin/check-stats'));
   }
 
   users(): Observable<{ users: UserRow[] }> {

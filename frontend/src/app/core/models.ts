@@ -301,6 +301,35 @@ export interface UserRow {
   disabled: boolean;
 }
 
+export const STATS_PERIODS = ['week', 'month', 'quarter', 'year', 'all'] as const;
+export type StatsPeriod = (typeof STATS_PERIODS)[number];
+
+export const STATS_PERIOD_LABELS: Record<StatsPeriod, string> = {
+  week: 'Неделя',
+  month: 'Месяц',
+  quarter: 'Квартал',
+  year: 'Год',
+  all: 'Всё время',
+};
+
+export interface StatsModelCount {
+  id: string;
+  label: string;
+  checks: number;
+}
+
+export interface StatsPeriodSlice {
+  checks: number;
+  models: StatsModelCount[];
+}
+
+export interface CheckStatsReport {
+  journal_since: string | null;
+  periods: Record<StatsPeriod, StatsPeriodSlice>;
+}
+
+export const EMPTY_STATS = 'Проверок пока нет.';
+
 export interface ReportBody {
   name: string;
   human_id: string;

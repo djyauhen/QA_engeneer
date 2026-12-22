@@ -1,6 +1,6 @@
 import { Body, Controller, Get, HttpCode, Put, UseGuards } from '@nestjs/common';
 import { SessionGuard, TlGuard } from '../auth/guards';
-import { CatalogQueryService, CostsService, RulesService } from './admin.services';
+import { CatalogQueryService, CheckStatsService, CostsService, RulesService } from './admin.services';
 
 @Controller('admin')
 @UseGuards(SessionGuard, TlGuard)
@@ -9,6 +9,7 @@ export class AdminController {
     private readonly rules: RulesService,
     private readonly costs: CostsService,
     private readonly catalogQuery: CatalogQueryService,
+    private readonly checkStats: CheckStatsService,
   ) {}
 
   @Get('rules')
@@ -25,6 +26,12 @@ export class AdminController {
   @HttpCode(200)
   getCosts() {
     return this.costs.report();
+  }
+
+  @Get('check-stats')
+  @HttpCode(200)
+  getCheckStats() {
+    return this.checkStats.report();
   }
 
   @Get('catalog-query')

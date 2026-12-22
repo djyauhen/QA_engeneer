@@ -29,6 +29,11 @@ export function buildRoutes(role: Role | null): Routes {
   if (role === ROLE_TL) {
     children.push(
       {
+        path: 'stats',
+        canActivate: [tlGuard],
+        loadComponent: () => import('./pages/stats.component').then((module) => module.StatsComponent),
+      },
+      {
         path: 'costs',
         canActivate: [tlGuard],
         loadComponent: () => import('./pages/costs.component').then((module) => module.CostsComponent),
