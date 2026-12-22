@@ -12,7 +12,7 @@ import { SessionStore } from '../core/session.store';
 @Component({
   selector: 'app-launch',
   template: `
-    <h1>Запуск проверки</h1>
+    <h1>Запуск AIO</h1>
     @if (catalogSource()) {
       <p class="meta">
         {{ catalogSource() }}

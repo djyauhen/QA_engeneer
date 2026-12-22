@@ -29,7 +29,8 @@ export class App {
 export function screenTitle(url: string): string {
   const path = url.split(/[?#]/)[0] || '/';
   if (path === '/login') return 'Вход';
-  if (path === '/launch') return 'Запуск проверки';
+  if (path === '/launch/keitaro') return 'Запуск Кейтаро';
+  if (path === '/launch') return 'Запуск AIO';
   if (path === '/reports') return 'Отчёты';
   if (path.endsWith('/compare')) return 'Сравнение';
   if (path.endsWith('/requests')) return 'Запросы';

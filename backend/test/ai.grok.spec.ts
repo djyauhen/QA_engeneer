@@ -60,6 +60,8 @@ function grokConfig(grokModel = 'grok-4.7'): AppConfig {
     aioPreviewSourceUuid: '',
     aioPreviewDomainUuid: '',
     aioTenantId: '',
+    ktApiKey: '',
+    ktBaseUrl: 'https://admin.keitaro.erp',
   };
 }
 

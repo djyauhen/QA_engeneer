@@ -4,6 +4,7 @@ import path from 'path';
 import { NestFactory } from '@nestjs/core';
 import { createAiClient } from './ai/ai.client';
 import { HttpAioClient } from './aio/aio.client';
+import { DisabledKeitaroClient, HttpKeitaroClient } from './keitaro/keitaro.client';
 import { AppModule } from './app.module';
 import { listenHost, loadConfig } from './config';
 import { configureApp } from './configure-app';
@@ -22,6 +23,7 @@ async function buildRuntime(): Promise<Runtime> {
     config,
     repos,
     aio: new HttpAioClient(config),
+    keitaro: config.ktApiKey ? new HttpKeitaroClient(config) : new DisabledKeitaroClient(),
     ai: createAiClient(config),
     lighthouse: createLighthouseRunner(config),
     staticChecks: new AioStaticChecks(),

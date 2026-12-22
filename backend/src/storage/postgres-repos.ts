@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto';
 import { Pool } from 'pg';
 import { CatalogQuery, cloneCatalogQuery } from '../catalog/catalog-query';
+import { KeitaroCard } from '../keitaro/map';
 import { CatalogCard } from '../catalog/map-row';
 import { ReportPayload } from '../reports/report.types';
 import { AdminRules, retentionCutoff } from '../rules/rules';
@@ -13,6 +14,7 @@ import {
   CheckArchivesRepo,
   CatalogQueryRepo,
   CatalogRepo,
+  KeitaroCatalogRepo,
   CostEntry,
   CostsRepo,
   LoginAttemptsRepo,
@@ -51,6 +53,7 @@ export async function createPostgresRepos(databaseUrl: string, poolMax = 10): Pr
     users: new PgUsersRepo(pool),
     sessions: new PgSessionsRepo(pool),
     catalog: new PgCatalogRepo(pool),
+    keitaroCatalog: new PgKeitaroCatalogRepo(pool),
     catalogQuery: new PgCatalogQueryRepo(pool),
     reports: new PgReportsRepo(pool),
     rules: new PgRulesRepo(pool),
@@ -188,6 +191,33 @@ class PgCatalogRepo implements CatalogRepo {
     const value = result.rows[0]?.refreshed_at;
     if (!value) return null;
     return new Date(value).toISOString();
+  }
+}
+
+class PgKeitaroCatalogRepo implements KeitaroCatalogRepo {
+  constructor(private readonly pool: Pool) {}
+
+  async save(rows: KeitaroCard[]): Promise<void> {
+    await this.pool.query(
+      `INSERT INTO keitaro_catalog (id, rows, refreshed_at)
+       VALUES (1, $1::jsonb, NOW())
+       ON CONFLICT (id) DO UPDATE SET rows = EXCLUDED.rows, refreshed_at = NOW()`,
+      [JSON.stringify(rows)],
+    );
+  }
+
+  async load(): Promise<KeitaroCard[]> {
+    const result = await this.pool.query<{ rows: KeitaroCard[] }>('SELECT rows FROM keitaro_catalog WHERE id = 1');
+    return result.rows[0]?.rows ?? [];
+  }
+
+  async refreshedAt(): Promise<string | null> {
+    const result = await this.pool.query<{ refreshed_at: Date | string }>(
+      'SELECT refreshed_at FROM keitaro_catalog WHERE id = 1',
+    );
+    const value = result.rows[0]?.refreshed_at;
+    if (!value) return null;
+    return value instanceof Date ? value.toISOString() : String(value);
   }
 }
 

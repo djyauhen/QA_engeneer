@@ -245,6 +245,23 @@ export interface ReportPayload {
   status?: string;
   ai_requests?: AiRequests;
   ai_profile?: AiProfileRef;
+  source?: 'aio' | 'keitaro';
+  keitaro_kind?: 'landing' | 'offer';
+}
+
+export interface KeitaroCatalogItem {
+  kind: 'landing' | 'offer';
+  id: number;
+  human_id: string;
+  name: string;
+  created_at: string;
+  state: string;
+  entity_type: string;
+}
+
+export interface KeitaroCatalogPayload {
+  items: KeitaroCatalogItem[];
+  refreshed_at: string | null;
 }
 
 export interface ReportListItem {

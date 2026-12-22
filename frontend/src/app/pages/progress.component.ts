@@ -40,7 +40,12 @@ import { ReportBlocksComponent } from '../report/report-blocks.component';
       @if (error()) {
         <p class="alert error" role="alert">{{ error() }}</p>
       }
-      <p class="meta">{{ current.name }} · <span class="mono">{{ current.human_id }}</span></p>
+      <p class="meta">
+        @if (keitaroLabel(current.human_id); as label) {
+          Кейтаро · {{ label }} ·
+        }
+        {{ current.name }} · <span class="mono">{{ current.human_id }}</span>
+      </p>
       @if (current.replaced_previous_stand) {
         <p class="alert neutral" role="status">{{ replaced }}</p>
       }
@@ -163,6 +168,12 @@ export class ProgressComponent {
 
   failedText(step: StepSnapshot): string {
     return step.message || 'Ошибка этой части';
+  }
+
+  keitaroLabel(humanId: string): string {
+    if (humanId.startsWith('kt-l-')) return 'лендинг';
+    if (humanId.startsWith('kt-o-')) return 'оффер';
+    return '';
   }
 
   mark(step: StepSnapshot): string {

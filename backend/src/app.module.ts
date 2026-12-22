@@ -5,6 +5,7 @@ import { AuthModule } from './auth/auth.module';
 import { CatalogModule } from './catalog/catalog.module';
 import { ChecksModule } from './checks/checks.module';
 import { AioModule } from './aio/aio.module';
+import { KeitaroModule } from './keitaro/keitaro.module';
 import { HealthModule } from './health/health.module';
 import { ReportsModule } from './reports/reports.module';
 import { Runtime, RuntimeModule } from './runtime.module';
@@ -22,6 +23,7 @@ export class AppModule {
         HealthModule,
         UsersModule,
         AioModule,
+        KeitaroModule,
         CatalogModule,
         AdminModule,
         ChecksModule,

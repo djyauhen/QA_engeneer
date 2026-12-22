@@ -64,6 +64,8 @@ function deepseekConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     aioPreviewSourceUuid: '',
     aioPreviewDomainUuid: '',
     aioTenantId: '',
+    ktApiKey: '',
+    ktBaseUrl: 'https://admin.keitaro.erp',
     ...overrides,
   };
 }

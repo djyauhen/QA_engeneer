@@ -13,9 +13,16 @@ export function transformHtml(
     previewToken?: string;
     /** Pathname (`/css/a.css`) is a file in the landing archive. External hosts are not fetched. */
     assetExists?: (pathname: string) => boolean;
+    /** Keitaro pages keep `{offer}` until the stand replaces it with a local stub. */
+    keitaro?: boolean;
   },
 ): string {
-  let out = html.split('{{form}}').join(options.formHtml);
+  let out = html;
+  if (options.keitaro) {
+    out = out.replace(/\{_?offer_name\}/g, options.brandName);
+    out = out.replace(/\{offer(?::[^}]*)?\}/g, '#keitaro-offer');
+  }
+  out = out.split('{{form}}').join(options.formHtml);
   out = out.split('{{aio.visit.fields.offer_name.for_visitors}}').join(options.brandName);
   out = applyCdnMacro(out, options.cdnBase);
   const injection = `<script>window.__CDN_BASE__=${JSON.stringify(options.cdnBase)};</script>`;

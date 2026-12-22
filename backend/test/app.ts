@@ -7,6 +7,7 @@ import { Test } from '@nestjs/testing';
 import { disabledGrokProbe, GROK_PROBE } from '../src/ai/ai-profile';
 import { AiClient } from '../src/ai/ai.client';
 import { AioClient } from '../src/aio/aio.client';
+import { DisabledKeitaroClient } from '../src/keitaro/keitaro.client';
 import { AppModule } from '../src/app.module';
 import { AppConfig, NANO_GPT_BASE_URL, NANO_GPT_GROK_MODEL, NANO_GPT_QWEN_MODEL } from '../src/config';
 import { configureApp } from '../src/configure-app';
@@ -81,6 +82,8 @@ export async function createTestApp(options?: {
     aioPreviewSourceUuid: '',
     aioPreviewDomainUuid: '',
     aioTenantId: '',
+    ktApiKey: '',
+    ktBaseUrl: 'https://admin.keitaro.erp',
     ...options?.config,
   };
   const repos = options?.repos ?? createMemoryRepos();
@@ -91,6 +94,7 @@ export async function createTestApp(options?: {
     config,
     repos,
     aio,
+    keitaro: new DisabledKeitaroClient(),
     ai,
     lighthouse,
     staticChecks: options?.staticChecks ?? new AioStaticChecks(),
