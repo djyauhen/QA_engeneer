@@ -75,6 +75,22 @@ export interface ReportsRepo {
     excludeId: string;
     now: Date;
   }): Promise<ReportPayload | null>;
+  /** Reports still inside the 90-day window. Used to seed the stats journal. */
+  listSurviving(now: Date): Promise<Array<{ id: string; owner_login: string; created_at: string; payload: ReportPayload }>>;
+}
+
+export interface CheckStatsRow {
+  id: string;
+  created_at: string;
+  owner_login: string;
+  ai_profile_id: string;
+  ai_profile_label: string;
+}
+
+export interface CheckStatsRepo {
+  insert(row: CheckStatsRow): Promise<void>;
+  list(): Promise<CheckStatsRow[]>;
+  backfillFromReports(now: Date): Promise<void>;
 }
 
 export interface RulesRepo {
@@ -189,6 +205,7 @@ export interface Repos {
   catalogQuery: CatalogQueryRepo;
   keitaroCatalog: KeitaroCatalogRepo;
   reports: ReportsRepo;
+  checkStats: CheckStatsRepo;
   rules: RulesRepo;
   costs: CostsRepo;
   activeChecks: ActiveChecksRepo;

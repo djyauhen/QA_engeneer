@@ -37,6 +37,7 @@ export function screenTitle(url: string): string {
   if (path.startsWith('/reports/')) return 'Отчёт';
   if (path === '/stand' || path.includes('/stand')) return 'Стенд';
   if (path === '/progress' || path.startsWith('/checks/')) return 'Ход проверки';
+  if (path === '/stats') return 'Статистика';
   if (path === '/costs') return 'Затраты';
   if (path === '/config') return 'Конфиг';
   if (path === '/users') return 'Пользователи';

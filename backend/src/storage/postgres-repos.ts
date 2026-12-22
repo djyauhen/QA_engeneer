@@ -8,10 +8,13 @@ import { AdminRules, retentionCutoff } from '../rules/rules';
 import { LOGIN_MAX_FAILURES, LOGIN_WINDOW_MS } from '../tokens';
 import { mergeActiveSnapshot } from './active-snapshot';
 import { SCHEMA_STATEMENTS } from './schema';
+import { statsRowFromReport } from '../admin/check-stats';
 import {
   ActiveCheckSnapshot,
   ActiveChecksRepo,
   CheckArchivesRepo,
+  CheckStatsRepo,
+  CheckStatsRow,
   CatalogQueryRepo,
   CatalogRepo,
   KeitaroCatalogRepo,
@@ -56,6 +59,7 @@ export async function createPostgresRepos(databaseUrl: string, poolMax = 10): Pr
     keitaroCatalog: new PgKeitaroCatalogRepo(pool),
     catalogQuery: new PgCatalogQueryRepo(pool),
     reports: new PgReportsRepo(pool),
+    checkStats: new PgCheckStatsRepo(pool),
     rules: new PgRulesRepo(pool),
     costs: new PgCostsRepo(pool),
     activeChecks: new PgActiveChecksRepo(pool),
@@ -326,6 +330,81 @@ class PgReportsRepo implements ReportsRepo {
       ],
     );
     return result.rows[0]?.payload ?? null;
+  }
+
+  async listSurviving(now: Date): Promise<Array<{ id: string; owner_login: string; created_at: string; payload: ReportPayload }>> {
+    const result = await this.pool.query<{
+      id: string;
+      owner_login: string;
+      created_at: Date;
+      payload: ReportPayload;
+    }>(
+      `SELECT id, owner_login, created_at, payload
+       FROM reports
+       WHERE created_at >= $1
+       ORDER BY created_at ASC`,
+      [retentionCutoff(now).toISOString()],
+    );
+    return result.rows.map((row) => ({
+      id: row.id,
+      owner_login: row.owner_login,
+      created_at: new Date(row.created_at).toISOString(),
+      payload: row.payload,
+    }));
+  }
+}
+
+class PgCheckStatsRepo implements CheckStatsRepo {
+  constructor(private readonly pool: Pool) {}
+
+  async insert(row: CheckStatsRow): Promise<void> {
+    await this.pool.query(
+      `INSERT INTO check_stats (id, created_at, owner_login, ai_profile_id, ai_profile_label)
+       VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT (id) DO NOTHING`,
+      [row.id, row.created_at, row.owner_login, row.ai_profile_id, row.ai_profile_label],
+    );
+  }
+
+  async list(): Promise<CheckStatsRow[]> {
+    const result = await this.pool.query<{
+      id: string;
+      created_at: Date;
+      owner_login: string;
+      ai_profile_id: string;
+      ai_profile_label: string;
+    }>('SELECT id, created_at, owner_login, ai_profile_id, ai_profile_label FROM check_stats ORDER BY created_at ASC');
+    return result.rows.map((row) => ({
+      id: row.id,
+      created_at: new Date(row.created_at).toISOString(),
+      owner_login: row.owner_login,
+      ai_profile_id: row.ai_profile_id,
+      ai_profile_label: row.ai_profile_label,
+    }));
+  }
+
+  async backfillFromReports(now: Date): Promise<void> {
+    const result = await this.pool.query<{
+      id: string;
+      owner_login: string;
+      created_at: Date;
+      payload: ReportPayload;
+    }>(
+      `SELECT id, owner_login, created_at, payload
+       FROM reports
+       WHERE created_at >= $1`,
+      [retentionCutoff(now).toISOString()],
+    );
+    for (const row of result.rows) {
+      await this.insert(
+        statsRowFromReport({
+          id: row.id,
+          owner_login: row.owner_login,
+          created_at: new Date(row.created_at).toISOString(),
+          payload: row.payload,
+        }),
+      );
+    }
   }
 }
 

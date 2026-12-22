@@ -15,8 +15,7 @@ import { QA_INSTRUCTION } from '../ai/qa-instruction';
 import { AioClient, AioDownloadError, LanderArchives, OriginalFile } from '../aio/aio.client';
 import { htmlZip, materializeServedPage, packLanding, textPage } from '../keitaro/assemble';
 import { isZip, KeitaroClient, KeitaroError } from '../keitaro/keitaro.client';
-import { CostsService } from '../admin/admin.services';
-import { RulesService } from '../admin/admin.services';
+import { CheckStatsService, CostsService, RulesService } from '../admin/admin.services';
 import { AppConfig, previewLinkConfigured } from '../config';
 import { unpackZip, UNPACK_TOO_LARGE } from '../files/unpack';
 import { WorkdirService } from '../files/workdir.service';
@@ -67,6 +66,7 @@ export class CheckOrchestrator {
     @Inject(APP_CONFIG) private readonly config: AppConfig,
     private readonly rules: RulesService,
     private readonly costs: CostsService,
+    private readonly checkStats: CheckStatsService,
     private readonly workdir: WorkdirService,
     private readonly preview: PreviewService,
     @Inject(REPORTS_REPO) private readonly reports: ReportsRepo,
@@ -735,6 +735,12 @@ export class CheckOrchestrator {
       human_id: check.card.human_id,
       owner_login: check.ownerLogin,
       created_at: createdAt,
+      payload,
+    });
+    await this.checkStats.recordSavedReport({
+      id: check.id,
+      created_at: createdAt,
+      owner_login: check.ownerLogin,
       payload,
     });
     check.reportSaved = true;

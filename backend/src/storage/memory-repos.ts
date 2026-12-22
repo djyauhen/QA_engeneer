@@ -6,6 +6,7 @@ import { ReportPayload } from '../reports/report.types';
 import { AdminRules } from '../rules/rules';
 import { retentionCutoff } from '../rules/rules';
 import { LOGIN_MAX_FAILURES, LOGIN_WINDOW_MS } from '../tokens';
+import { statsRowFromReport } from '../admin/check-stats';
 import { cloneSnapshot, mergeActiveSnapshot } from './active-snapshot';
 import {
   ActiveCheckSnapshot,
@@ -14,6 +15,8 @@ import {
   CatalogRepo,
   KeitaroCatalogRepo,
   CheckArchivesRepo,
+  CheckStatsRepo,
+  CheckStatsRow,
   CostEntry,
   CostsRepo,
   ReportListItem,
@@ -143,12 +146,47 @@ export class MemoryReportsRepo implements ReportsRepo {
     return hits[0]?.payload ?? null;
   }
 
+  async listSurviving(now: Date): Promise<Array<{ id: string; owner_login: string; created_at: string; payload: ReportPayload }>> {
+    this.purge(now);
+    return this.rows
+      .slice()
+      .sort((a, b) => a.created_at.localeCompare(b.created_at))
+      .map((row) => ({
+        id: row.id,
+        owner_login: row.owner_login,
+        created_at: row.created_at,
+        payload: row.payload,
+      }));
+  }
+
   private purge(now: Date): void {
     const cutoff = retentionCutoff(now).getTime();
     for (let i = this.rows.length - 1; i >= 0; i -= 1) {
       if (new Date(this.rows[i].created_at).getTime() < cutoff) {
         this.rows.splice(i, 1);
       }
+    }
+  }
+}
+
+export class MemoryCheckStatsRepo implements CheckStatsRepo {
+  readonly rows: CheckStatsRow[] = [];
+
+  constructor(private readonly reports: MemoryReportsRepo) {}
+
+  async insert(row: CheckStatsRow): Promise<void> {
+    if (this.rows.some((existing) => existing.id === row.id)) return;
+    this.rows.push({ ...row });
+  }
+
+  async list(): Promise<CheckStatsRow[]> {
+    return this.rows.map((row) => ({ ...row }));
+  }
+
+  async backfillFromReports(now: Date): Promise<void> {
+    const surviving = await this.reports.listSurviving(now);
+    for (const row of surviving) {
+      await this.insert(statsRowFromReport(row));
     }
   }
 }
@@ -381,13 +419,15 @@ export class MemoryCostsRepo implements CostsRepo {
 }
 
 export function createMemoryRepos(): Repos {
+  const reports = new MemoryReportsRepo();
   return {
     users: new MemoryUsersRepo(),
     sessions: new MemorySessionsRepo(),
     catalog: new MemoryCatalogRepo(),
     catalogQuery: new MemoryCatalogQueryRepo(),
     keitaroCatalog: new MemoryKeitaroCatalogRepo(),
-    reports: new MemoryReportsRepo(),
+    reports,
+    checkStats: new MemoryCheckStatsRepo(reports),
     rules: new MemoryRulesRepo(),
     costs: new MemoryCostsRepo(),
     activeChecks: new MemoryActiveChecksRepo(),

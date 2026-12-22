@@ -34,6 +34,7 @@ import { ApiService } from '../core/api.service';
           >Стенд</a
         >
         @if (session.role() === tl) {
+          <a routerLink="/stats" routerLinkActive="active" ariaCurrentWhenActive="page">Статистика</a>
           <a routerLink="/costs" routerLinkActive="active" ariaCurrentWhenActive="page">Затраты</a>
           <a routerLink="/config" routerLinkActive="active" ariaCurrentWhenActive="page">Конфиг</a>
           <a routerLink="/users" routerLinkActive="active" ariaCurrentWhenActive="page">Пользователи</a>
