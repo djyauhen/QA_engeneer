@@ -33,6 +33,7 @@ export function toSnapshot(check: CheckRecord): ActiveCheckSnapshot {
     aborted: check.aborted,
     pendingDecision: null,
     ai_profile: { id: check.aiProfile.id, label: check.aiProfile.label },
+    ...(check.keitaro ? { keitaro: { ...check.keitaro } } : {}),
   };
   if (check.wantsClearPending()) {
     (snapshot as ActiveCheckSnapshot & { clearPending?: boolean }).clearPending = true;
@@ -173,6 +174,7 @@ export function recordFromSnapshot(id: string, snapshot: ActiveCheckSnapshot): C
   check.reportSaved = snapshot.reportSaved;
   check.aborted = snapshot.aborted;
   check.aiProfile = profileFromSnapshot(snapshot);
+  check.keitaro = snapshot.keitaro ? { ...snapshot.keitaro } : null;
   return check;
 }
 

@@ -23,7 +23,8 @@ export function unpackZip(
   for (const entry of zip.getEntries()) {
     const name = entry.entryName.replace(/\\/g, '/');
     if (!name || name.startsWith('__MACOSX/')) continue;
-    if (name.includes('..')) throw new Error('Недопустимый путь в архиве');
+    const segments = name.split('/');
+    if (segments.some((segment) => segment === '.' || segment === '..')) continue;
     const target = path.resolve(root, name);
     const rel = path.relative(root, target);
     if (rel.startsWith('..') || path.isAbsolute(rel)) throw new Error('Недопустимый путь в архиве');

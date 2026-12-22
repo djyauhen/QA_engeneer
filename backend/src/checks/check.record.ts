@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID } from 'crypto';
 import { CatalogCard } from '../catalog/map-row';
+import { KeitaroKind } from '../keitaro/map';
 import { AiBlock, AiProfileRef, AiRequests, LighthouseBlock, StaticBlock, StepSnapshot } from '../reports/report.types';
 import { STEP_NAMES, StepName, StepState } from '../tokens';
 
@@ -43,6 +44,13 @@ export class CheckRecord {
   aiRequests: AiRequests | null = null;
   /** Chosen before the check is stored or run. Later steps do not change it. */
   aiProfile: AiProfileRef = { id: 'deepseek', label: 'DeepSeek' };
+  keitaro: {
+    kind: KeitaroKind;
+    id: number;
+    action_type: string;
+    action_payload: string;
+    entity_type: string;
+  } | null = null;
   private clearPending = false;
   private hooks: CheckHooks | null = null;
   private decisionWait: ((decision: 'allow' | 'deny') => void) | null = null;

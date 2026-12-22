@@ -74,7 +74,7 @@ export class PreviewService {
         return;
       }
       local.landingFolder = folder;
-      this.send(res, req, checkId, folder, relative, local.actionsAllowed, local.card.countries, token);
+      this.send(res, req, checkId, folder, relative, local.actionsAllowed, local.card.countries, token, keitaroStand(local.card.uuid, local.card.name, this.config.standBrandName));
       return;
     }
     const row = await this.active.get(checkId);
@@ -87,7 +87,17 @@ export class PreviewService {
       res.status(404).json({ error: 'not_found' });
       return;
     }
-    this.send(res, req, checkId, folder, relative, row.payload.actionsAllowed, row.payload.countries ?? [], token);
+    this.send(
+      res,
+      req,
+      checkId,
+      folder,
+      relative,
+      row.payload.actionsAllowed,
+      row.payload.countries ?? [],
+      token,
+      keitaroStand(row.payload.uuid ?? '', row.payload.name, this.config.standBrandName),
+    );
   }
 
   private async folderFor(checkId: string, known: string | null): Promise<string | null> {
@@ -113,6 +123,7 @@ export class PreviewService {
     actionsAllowed: boolean,
     countries: readonly string[],
     token: string,
+    keitaro: { enabled: boolean; brandName: string } | null,
   ): void {
     const target = path.resolve(landingFolder, relative);
     const root = path.resolve(landingFolder);
@@ -137,7 +148,8 @@ export class PreviewService {
       res.send(
         transformHtml(html, {
           formHtml: resolveStandFormHtml(this.config.standFormHtml, countries),
-          brandName: this.config.standBrandName,
+          brandName: keitaro?.enabled ? keitaro.brandName : this.config.standBrandName,
+          keitaro: keitaro?.enabled === true,
           cdnBase: cdn,
           isolated: !actionsAllowed,
           previewToken: token,
@@ -233,6 +245,11 @@ function previewCookie(checkId: string, token: string, secure: boolean): string 
   ];
   if (secure) parts.push('Secure');
   return parts.join('; ');
+}
+
+function keitaroStand(uuid: string, name: string, brandName: string): { enabled: boolean; brandName: string } | null {
+  if (!uuid.startsWith('kt:')) return null;
+  return { enabled: true, brandName: uuid.includes(':offer:') ? name : brandName };
 }
 
 function existingLanding(dir: string): string | null {

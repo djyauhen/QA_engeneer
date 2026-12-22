@@ -1,5 +1,6 @@
 import { randomUUID } from 'crypto';
 import { CatalogQuery, cloneCatalogQuery } from '../catalog/catalog-query';
+import { KeitaroCard } from '../keitaro/map';
 import { CatalogCard } from '../catalog/map-row';
 import { ReportPayload } from '../reports/report.types';
 import { AdminRules } from '../rules/rules';
@@ -11,6 +12,7 @@ import {
   ActiveChecksRepo,
   CatalogQueryRepo,
   CatalogRepo,
+  KeitaroCatalogRepo,
   CheckArchivesRepo,
   CostEntry,
   CostsRepo,
@@ -148,6 +150,24 @@ export class MemoryReportsRepo implements ReportsRepo {
         this.rows.splice(i, 1);
       }
     }
+  }
+}
+
+export class MemoryKeitaroCatalogRepo implements KeitaroCatalogRepo {
+  rows: KeitaroCard[] = [];
+  refreshedAtValue: string | null = null;
+
+  async save(rows: KeitaroCard[]): Promise<void> {
+    this.rows = rows.map((row) => ({ ...row, countries: [...row.countries] }));
+    this.refreshedAtValue = new Date().toISOString();
+  }
+
+  async load(): Promise<KeitaroCard[]> {
+    return this.rows.map((row) => ({ ...row, countries: [...row.countries] }));
+  }
+
+  async refreshedAt(): Promise<string | null> {
+    return this.refreshedAtValue;
   }
 }
 
@@ -366,6 +386,7 @@ export function createMemoryRepos(): Repos {
     sessions: new MemorySessionsRepo(),
     catalog: new MemoryCatalogRepo(),
     catalogQuery: new MemoryCatalogQueryRepo(),
+    keitaroCatalog: new MemoryKeitaroCatalogRepo(),
     reports: new MemoryReportsRepo(),
     rules: new MemoryRulesRepo(),
     costs: new MemoryCostsRepo(),

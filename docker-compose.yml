@@ -41,6 +41,9 @@ services:
       - seccomp:unconfined
     ports:
       - "127.0.0.1:3000:3000"
+    # Netbird route nbr-kt-keitaro-admin. The mesh DNS does not publish this name.
+    extra_hosts:
+      - "admin.keitaro.erp:10.91.81.68"
     volumes:
       - qa_backend_workdir:/var/lib/qa/workdir
       - qa_grok_home:/home/node/.grok

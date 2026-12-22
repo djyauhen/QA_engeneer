@@ -23,6 +23,7 @@ const nest = {
 module.exports = {
   '/session': apiProxy(),
   '/catalog': apiProxy(),
+  '/keitaro': apiProxy(),
   '/checks': apiProxy(),
   '/reports': apiProxy(),
   '/admin': apiProxy(),

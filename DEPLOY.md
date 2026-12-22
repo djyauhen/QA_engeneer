@@ -172,6 +172,8 @@ Workflow файл `.env` не перезаписывает. Уже выложе�
 | `AIO_PREVIEW_SOURCE_UUID` | UUID или пусто |
 | `AIO_PREVIEW_DOMAIN_UUID` | UUID или пусто |
 | `AIO_TENANT_ID` | пусто, если заголовок не нужен |
+| `KT_API_KEY` | ключ Admin API Кейтаро; пусто — запуск AIO работает, Кейтаро отвечает отказом |
+| `KT_BASE_URL` | origin трекера без слэша, по умолчанию `https://admin.keitaro.erp` |
 | `STAND_FORM_HTML` | значение по умолчанию из `.env.example`; для systemd заключить в двойные кавычки, внутри них кавычки экранировать |
 | `STAND_BRAND_NAME` | `Brand` или своё имя |
 | `STAND_CDN_BASE` | пусто — origin превью этой проверки |

@@ -5,6 +5,7 @@ import { storedRole } from './core/session-persist';
 import { ShellComponent } from './layout/shell.component';
 import { CompareComponent } from './pages/compare.component';
 import { LaunchComponent } from './pages/launch.component';
+import { KeitaroLaunchComponent } from './pages/keitaro-launch.component';
 import { LoginComponent } from './pages/login.component';
 import { ProgressComponent } from './pages/progress.component';
 import { ReportComponent } from './pages/report.component';
@@ -15,6 +16,7 @@ import { StandComponent } from './pages/stand.component';
 export function buildRoutes(role: Role | null): Routes {
   const children: Routes = [
     { path: 'launch', component: LaunchComponent },
+    { path: 'launch/keitaro', component: KeitaroLaunchComponent },
     { path: 'progress', component: ProgressComponent },
     { path: 'checks/:checkId', component: ProgressComponent },
     { path: 'stand', component: StandComponent },

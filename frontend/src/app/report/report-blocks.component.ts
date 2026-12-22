@@ -68,6 +68,12 @@ function text(value: unknown): string {
           <dd class="mono">{{ data().human_id }}</dd>
         </div>
       }
+      @if (keitaroLabel(data().human_id); as label) {
+        <div>
+          <dt>Источник</dt>
+          <dd>Кейтаро · {{ label }}</dd>
+        </div>
+      }
       @if (data().ai_profile; as profile) {
         <div>
           <dt>Модель</dt>
@@ -368,6 +374,12 @@ export class ReportBlocksComponent {
   readonly qaStatus = qaStatusText;
   readonly statusKey = qaStatusKey;
   readonly priorityText = qaPriorityText;
+
+  keitaroLabel(humanId: string): string {
+    if (humanId.startsWith('kt-l-')) return 'лендинг';
+    if (humanId.startsWith('kt-o-')) return 'оффер';
+    return '';
+  }
 
   readonly zoom = viewChild<ElementRef<HTMLDialogElement>>('zoom');
   readonly zoomed = signal<{ src: string; alt: string } | null>(null);

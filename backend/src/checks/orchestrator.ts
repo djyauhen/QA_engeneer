@@ -13,6 +13,8 @@ import { capturePreviewPage, captureQaSurfaces, OutletReferenceShots } from '../
 import { matchNamedOutlet } from '../ai/outlets';
 import { QA_INSTRUCTION } from '../ai/qa-instruction';
 import { AioClient, AioDownloadError, LanderArchives, OriginalFile } from '../aio/aio.client';
+import { htmlZip, materializeServedPage, packLanding, textPage } from '../keitaro/assemble';
+import { isZip, KeitaroClient, KeitaroError } from '../keitaro/keitaro.client';
 import { CostsService } from '../admin/admin.services';
 import { RulesService } from '../admin/admin.services';
 import { AppConfig, previewLinkConfigured } from '../config';
@@ -41,6 +43,7 @@ import {
   MERGED_SPLIT_UNPACK_FAILED,
   checkRequiredSplits,
   failedSplitCheck,
+  runStaticChecks,
   summarizeStatic,
 } from '../static/static-checks';
 import { isLandingResolveError } from '../static/landing-utils';
@@ -57,6 +60,7 @@ export class CheckOrchestrator {
 
   constructor(
     @Inject(AioClient) private readonly aio: AioClient,
+    @Inject(KeitaroClient) private readonly keitaro: KeitaroClient,
     @Inject(StaticChecks) private readonly staticChecks: StaticChecks,
     @Inject(AiClient) private readonly ai: AiClient,
     @Inject(LighthouseRunner) private readonly lighthouse: LighthouseRunner,
@@ -169,6 +173,10 @@ export class CheckOrchestrator {
   }
 
   private async download(check: CheckRecord): Promise<void> {
+    if (check.keitaro) {
+      await this.downloadKeitaro(check);
+      return;
+    }
     try {
       await withAttempts(ATTEMPTS, async (attempt) => {
         check.step('download_request', attempt === 1 ? 'running' : 'retrying');
@@ -214,6 +222,60 @@ export class CheckOrchestrator {
       throw new Error('download-file-failed');
     }
     await this.readMerged(check, loaded.merged);
+  }
+
+  private async downloadKeitaro(check: CheckRecord): Promise<void> {
+    const meta = check.keitaro;
+    if (!meta) throw new Error('keitaro-missing');
+    check.step('download_request', 'skipped');
+    check.step('notifications', 'skipped');
+    try {
+      await withAttempts(ATTEMPTS, async (attempt) => {
+        check.step('download_file', attempt === 1 ? 'running' : 'retrying');
+        if (check.aborted) throw new HaltAttempts(abortError());
+        try {
+          check.zip = await this.keitaroArchive(meta, check.signal);
+          await this.archives.put(check.id, check.zip);
+        } catch (error) {
+          if (check.aborted || isAbort(error)) throw new HaltAttempts(abortError());
+          if (error instanceof KeitaroError && error.permanent) throw new HaltAttempts(error);
+          if (
+            error instanceof Error &&
+            (error.message === 'У записи Кейтаро нет страницы для проверки' ||
+              error.message === 'Кейтаро не отдал архив страницы')
+          ) {
+            throw new HaltAttempts(error);
+          }
+          throw error;
+        }
+      });
+      check.step('download_file', 'done');
+    } catch (error) {
+      const text = error instanceof Error ? error.message : 'Сбой скачивания Кейтаро после повторов';
+      check.step('download_file', 'failed', text);
+      throw new Error('download-file-failed');
+    }
+  }
+
+  private async keitaroArchive(
+    meta: NonNullable<CheckRecord['keitaro']>,
+    signal: AbortSignal,
+  ): Promise<Buffer> {
+    if (meta.action_type === 'status404' || meta.action_type === 'curl') {
+      throw new Error('У записи Кейтаро нет страницы для проверки');
+    }
+    if (meta.action_type === 'show_html' || meta.action_type === 'show_text') {
+      return htmlZip(textPage(meta.action_type, meta.action_payload));
+    }
+    try {
+      const body = await this.keitaro.download(meta.kind, meta.id, signal);
+      if (isZip(body)) return body;
+    } catch (error) {
+      if (!(error instanceof KeitaroError) || !error.permanent) throw error;
+    }
+    const pageUrl = publicOfferUrl(meta.action_payload);
+    if (pageUrl) return htmlZip(await this.keitaro.fetchPage(pageUrl, signal));
+    throw new Error('Кейтаро не отдал архив страницы');
   }
 
   private async readMerged(check: CheckRecord, file: OriginalFile | null): Promise<void> {
@@ -283,10 +345,16 @@ export class CheckOrchestrator {
       const items = await withAttempts(ATTEMPTS, async (attempt) => {
         check.step('static', attempt === 1 ? 'running' : 'retrying');
         if (!check.projectPath) throw new Error('no-project');
+        if (check.keitaro) {
+          return runStaticChecks(check.projectPath, rules, {
+            profile: 'keitaro',
+            requireOfferLink: check.keitaro.kind === 'landing',
+          });
+        }
         return this.staticChecks.run(check.projectPath, rules);
       });
-      const split = await this.requiredSplits(check);
-      const all = [...items, split];
+      const split = check.keitaro ? null : await this.requiredSplits(check);
+      const all = split ? [...items, split] : items;
       check.staticBlock = { summary: summarizeStatic(all), items: all };
       check.step('static', 'done');
     } catch {
@@ -299,6 +367,7 @@ export class CheckOrchestrator {
   private async ensureFiles(check: CheckRecord): Promise<void> {
     if (check.landingFolder && fs.existsSync(check.landingFolder)) {
       if (check.state('unpack') === 'pending') check.step('unpack', 'done');
+      await this.finishKeitaro(check);
       return;
     }
     if (!check.zip) check.zip = await this.archives.get(check.id);
@@ -309,6 +378,23 @@ export class CheckOrchestrator {
     check.zip = null;
     if (check.state('unpack') === 'pending' || check.state('unpack') === 'running' || check.state('unpack') === 'retrying') {
       check.step('unpack', 'done');
+    }
+    await this.finishKeitaro(check);
+  }
+
+  private async finishKeitaro(check: CheckRecord): Promise<void> {
+    if (!check.keitaro || !check.landingFolder) return;
+    const marker = path.join(this.workdir.directory(check.id), 'keitaro-served');
+    if (fs.existsSync(marker)) return;
+    try {
+      await materializeServedPage(check.landingFolder, (assetPath) => this.keitaro.fetchAsset(assetPath, check.signal));
+      await this.archives.put(check.id, packLanding(check.landingFolder));
+      fs.writeFileSync(marker, '1');
+    } catch (error) {
+      if (check.aborted || isAbort(error)) throw error instanceof Error ? error : abortError();
+      const text = error instanceof Error ? error.message : 'Не удалось собрать страницу Кейтаро';
+      check.step('unpack', 'failed', text);
+      throw new Error('keitaro-assemble-failed');
     }
   }
 
@@ -362,9 +448,10 @@ export class CheckOrchestrator {
     }
     const formOptions = {
       formHtml: resolveStandFormHtml(this.config.standFormHtml, check.card.countries),
-      brandName: this.config.standBrandName,
+      brandName: check.keitaro?.kind === 'offer' ? check.card.name : this.config.standBrandName,
       cdnBase: this.preview.cdnBaseFor(check.id),
       isolated: !check.actionsAllowed,
+      keitaro: check.keitaro != null,
     };
     if (materials && rawHtml != null) {
       const fallback = pageTextForAi(rawHtml, formOptions, null);
@@ -641,6 +728,7 @@ export class CheckOrchestrator {
       replaced_previous_stand: check.replaced_previous_stand,
       ...(check.aiRequests ? { ai_requests: check.aiRequests } : {}),
       ai_profile: { id: check.aiProfile.id, label: check.aiProfile.label },
+      ...(check.keitaro ? { source: 'keitaro' as const, keitaro_kind: check.keitaro.kind } : {}),
     });
     await this.reports.insert({
       id: check.id,
@@ -730,6 +818,19 @@ function unpackFailureText(error: unknown): string {
   const code = (error as NodeJS.ErrnoException).code;
   if (code && PERMANENT_UNPACK_CODES.has(code)) return `${base}: ${code}`;
   return base;
+}
+
+function publicOfferUrl(value: string): string | null {
+  if (!isHttpUrl(value)) return null;
+  try {
+    const url = new URL(value);
+    const host = url.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+    if (host === 'localhost' || host === '127.0.0.1' || host === '::1' || host.endsWith('.local')) return null;
+    if (/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[0-1])\.|169\.254\.)/.test(host)) return null;
+    return url.toString();
+  } catch {
+    return null;
+  }
 }
 
 function isHttpUrl(value: string): boolean {

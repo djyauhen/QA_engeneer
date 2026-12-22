@@ -16,7 +16,8 @@ import { ApiService } from '../core/api.service';
         <p class="brand">Помощник QA</p>
         <p class="role">{{ roleLabel() }}</p>
         <div class="nav-gap" aria-hidden="true"></div>
-        <a routerLink="/launch" routerLinkActive="active" ariaCurrentWhenActive="page">Запуск проверки</a>
+        <a routerLink="/launch" routerLinkActive="active" [routerLinkActiveOptions]="{ exact: true }" ariaCurrentWhenActive="page">Запуск AIO</a>
+        <a routerLink="/launch/keitaro" routerLinkActive="active" ariaCurrentWhenActive="page">Запуск Кейтаро</a>
         <a
           routerLink="/progress"
           routerLinkActive="active"

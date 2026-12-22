@@ -7,6 +7,7 @@ import {
   AiProfileChoice,
   CatalogPayload,
   CatalogQuery,
+  KeitaroCatalogPayload,
   CheckView,
   ReportListItem,
   ReportPayload,
@@ -48,6 +49,23 @@ export class ApiService {
   }
 
   startCheck(body: { human_id: string; uuid?: string; ai_profile: string }): Observable<{ check_id: string }> {
+    return this.http.post<{ check_id: string }>(this.url('/checks'), body);
+  }
+
+  keitaroCatalog(): Observable<KeitaroCatalogPayload> {
+    return this.http.get<KeitaroCatalogPayload>(this.url('/keitaro/catalog'));
+  }
+
+  refreshKeitaroCatalog(): Observable<KeitaroCatalogPayload> {
+    return this.http.post<KeitaroCatalogPayload>(this.url('/keitaro/catalog/refresh'), {});
+  }
+
+  startKeitaroCheck(body: {
+    source: 'keitaro';
+    kind: 'landing' | 'offer';
+    id: number;
+    ai_profile: string;
+  }): Observable<{ check_id: string }> {
     return this.http.post<{ check_id: string }>(this.url('/checks'), body);
   }
 

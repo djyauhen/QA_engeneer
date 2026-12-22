@@ -4,6 +4,7 @@ export const USERS_REPO = 'USERS_REPO';
 export const SESSIONS_REPO = 'SESSIONS_REPO';
 export const CATALOG_REPO = 'CATALOG_REPO';
 export const CATALOG_QUERY_REPO = 'CATALOG_QUERY_REPO';
+export const KEITARO_CATALOG_REPO = 'KEITARO_CATALOG_REPO';
 export const REPORTS_REPO = 'REPORTS_REPO';
 export const RULES_REPO = 'RULES_REPO';
 export const COSTS_REPO = 'COSTS_REPO';

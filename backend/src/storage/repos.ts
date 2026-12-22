@@ -1,4 +1,5 @@
 import { CatalogQuery } from '../catalog/catalog-query';
+import { KeitaroCard, KeitaroKind } from '../keitaro/map';
 import { AdminRules } from '../rules/rules';
 import { CatalogCard } from '../catalog/map-row';
 import { AiBlock, AiProfileRef, LighthouseBlock, ReportPayload, StaticBlock, StepSnapshot } from '../reports/report.types';
@@ -27,6 +28,12 @@ export interface CatalogRepo {
 export interface CatalogQueryRepo {
   get(): Promise<CatalogQuery | null>;
   set(query: CatalogQuery): Promise<void>;
+}
+
+export interface KeitaroCatalogRepo {
+  save(rows: KeitaroCard[]): Promise<void>;
+  load(): Promise<KeitaroCard[]>;
+  refreshedAt(): Promise<string | null>;
 }
 
 export interface ReportListItem {
@@ -144,6 +151,13 @@ export interface ActiveCheckSnapshot {
   previewToken?: string;
   /** Missing on a snapshot written before model choice. Readers treat that as deepseek. */
   ai_profile?: AiProfileRef;
+  keitaro?: {
+    kind: KeitaroKind;
+    id: number;
+    action_type: string;
+    action_payload: string;
+    entity_type: string;
+  };
 }
 
 export interface ActiveChecksRepo {
@@ -173,6 +187,7 @@ export interface Repos {
   sessions: SessionsRepo;
   catalog: CatalogRepo;
   catalogQuery: CatalogQueryRepo;
+  keitaroCatalog: KeitaroCatalogRepo;
   reports: ReportsRepo;
   rules: RulesRepo;
   costs: CostsRepo;

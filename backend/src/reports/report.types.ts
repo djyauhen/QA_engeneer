@@ -141,4 +141,6 @@ export interface ReportPayload {
   ai_requests?: AiRequests;
   /** Model chosen before the check started. Absent on reports saved before profiles existed. */
   ai_profile?: AiProfileRef;
+  source?: 'aio' | 'keitaro';
+  keitaro_kind?: 'landing' | 'offer';
 }

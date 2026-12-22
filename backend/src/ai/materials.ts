@@ -131,7 +131,7 @@ export interface AiPageText {
 /** Rendered stand text wins. Otherwise the archive is transformed the same way the stand serves it. */
 export function pageTextForAi(
   rawHtml: string,
-  options: { formHtml: string; brandName: string; cdnBase: string; isolated: boolean },
+  options: { formHtml: string; brandName: string; cdnBase: string; isolated: boolean; keitaro?: boolean },
   rendered: string | null,
 ): AiPageText {
   const renderedText = collapse(rendered ?? '');

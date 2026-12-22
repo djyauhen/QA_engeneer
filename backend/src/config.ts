@@ -22,6 +22,10 @@ export interface AppConfig {
   aioPreviewDomainUuid: string;
   /** Sent as x-tenant-id only on the link-generator call. Empty omits the header. */
   aioTenantId: string;
+  /** Keitaro Admin API key. Empty leaves the AIO flow running and refuses Keitaro checks. */
+  ktApiKey: string;
+  /** Tracker origin, without a trailing slash. */
+  ktBaseUrl: string;
   tlLogin: string;
   tlPassword: string;
   workDir: string;
@@ -74,7 +78,7 @@ export interface SessionUser {
 }
 
 export function secretList(config: AppConfig): string[] {
-  return [config.aioToken, config.tlPassword, config.tlLogin, config.aiApiKey, config.qwenApiKey, config.nanoGptApiKey, config.databaseUrl, config.aioTenantId, config.fingerprintKey].filter(
+  return [config.aioToken, config.tlPassword, config.tlLogin, config.aiApiKey, config.qwenApiKey, config.nanoGptApiKey, config.databaseUrl, config.aioTenantId, config.fingerprintKey, config.ktApiKey].filter(
     (value) => typeof value === 'string' && value.length >= 8,
   );
 }
@@ -132,6 +136,8 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
     aioPreviewSourceUuid: unwrapEnv(env.AIO_PREVIEW_SOURCE_UUID),
     aioPreviewDomainUuid: unwrapEnv(env.AIO_PREVIEW_DOMAIN_UUID),
     aioTenantId: unwrapEnv(env.AIO_TENANT_ID),
+    ktApiKey: unwrapEnv(env.KT_API_KEY),
+    ktBaseUrl: (unwrapEnv(env.KT_BASE_URL) || 'https://admin.keitaro.erp').replace(/\/$/, ''),
     tlLogin,
     tlPassword,
     workDir: resolveWorkDir(env),

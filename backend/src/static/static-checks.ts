@@ -90,8 +90,13 @@ function toFinding(text: string): { text: string; file?: string } {
   return { text };
 }
 
-export async function runStaticChecks(projectPath: string, rules: AdminRules): Promise<StaticItem[]> {
-  const structure = await checkStructure(projectPath);
+export async function runStaticChecks(
+  projectPath: string,
+  rules: AdminRules,
+  options?: { profile?: 'aio' | 'keitaro'; requireOfferLink?: boolean },
+): Promise<StaticItem[]> {
+  const keitaro = options?.profile === 'keitaro';
+  const structure = keitaro ? await checkKeitaroStructure(projectPath) : await checkStructure(projectPath);
   const rest = await Promise.all([
     checkPhp(projectPath),
     checkImages(projectPath, rules),
@@ -102,18 +107,46 @@ export async function runStaticChecks(projectPath: string, rules: AdminRules): P
     checkFavicon(projectPath),
     checkStealer(projectPath, rules),
     checkStyleTags(projectPath),
-    checkLegacy(projectPath, rules),
-    checkFormMacros(projectPath, rules),
-    checkTracker(projectPath),
-    checkSvg(projectPath),
+    ...(keitaro
+      ? []
+      : [checkLegacy(projectPath, rules), checkFormMacros(projectPath, rules), checkTracker(projectPath), checkSvg(projectPath)]),
     checkCacheBuster(projectPath),
     checkLargeScripts(projectPath, rules),
     checkCss(projectPath, rules),
     checkUnwanted(projectPath, rules),
     checkBase64(projectPath, rules),
-    checkCdn(projectPath),
+    ...(keitaro ? [] : [checkCdn(projectPath)]),
   ]);
-  return [structure, ...rest];
+  const items = [structure, ...rest];
+  if (keitaro && options?.requireOfferLink) items.push(await checkKeitaroOfferLink(projectPath));
+  return items;
+}
+
+const KEITARO_OFFER_LINK = 'Проверка перехода на оффер';
+
+async function checkKeitaroStructure(projectPath: string): Promise<StaticItem> {
+  const resolved = resolveLandingFolder(projectPath);
+  if (!resolved.ok) return item(STATIC_CHECK_NAMES.structure, 'failed', resolved.errors);
+  const contents = await fs.promises.readdir(resolved.landingFolder);
+  const filtered = contents.filter((entry) => !IGNORED.includes(entry));
+  if (!REQUIRED_FILES.some((file) => filtered.includes(file))) {
+    return item(STATIC_CHECK_NAMES.structure, 'failed', ['В папке лендинга отсутствуют файлы index.html или index.php']);
+  }
+  return item(STATIC_CHECK_NAMES.structure, 'passed', []);
+}
+
+async function checkKeitaroOfferLink(projectPath: string): Promise<StaticItem> {
+  const resolved = resolveLandingFolder(projectPath);
+  if (!resolved.ok) return item(KEITARO_OFFER_LINK, 'failed', resolved.errors);
+  const indexName = (await fs.promises.readdir(resolved.landingFolder)).find((file) => REQUIRED_FILES.includes(file));
+  if (!indexName) return item(KEITARO_OFFER_LINK, 'failed', ['В папке лендинга отсутствуют файлы index.html или index.php']);
+  const read = await readFileUtf8(path.join(resolved.landingFolder, indexName));
+  if (!read.ok) return item(KEITARO_OFFER_LINK, 'failed', [`Не удалось прочитать ${indexName}`]);
+  const linked = /\{offer(?::[^}]*)?\}/.test(read.content) || read.content.includes('/?_lp=1');
+  if (!linked) {
+    return item(KEITARO_OFFER_LINK, 'failed', ['В index нет перехода {offer}, {offer:…} или /?_lp=1']);
+  }
+  return item(KEITARO_OFFER_LINK, 'passed', []);
 }
 
 async function fileExists(filePath: string): Promise<boolean> {
