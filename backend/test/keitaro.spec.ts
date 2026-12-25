@@ -11,7 +11,7 @@ import { ERP_MESH_ROOT_CA } from '../src/keitaro/erp-mesh-root-ca';
 import { createKeitaroFetch, HttpKeitaroClient, isTrackerAssetPath } from '../src/keitaro/keitaro.client';
 import { mapLanding, mapOffer } from '../src/keitaro/map';
 import { defaultRules } from '../src/rules/rules';
-import { STATIC_CHECK_NAMES, runStaticChecks } from '../src/static/static-checks';
+import { KEITARO_CHECK_NAMES, STATIC_CHECK_NAMES, runStaticChecks } from '../src/static/static-checks';
 
 describe('Keitaro served page', () => {
   it('maps landings and offers onto separate report keys', () => {
@@ -137,7 +137,12 @@ describe('Keitaro served page', () => {
 
   it('skips dot segments in a Keitaro zip and still checks the offer link', async () => {
     const zip = new AdmZip();
-    zip.addFile('index.html', Buffer.from('<a href="{offer}">Go</a>'));
+    zip.addFile(
+      'index.html',
+      Buffer.from(
+        '<html><body><a href="{offer}">Go</a><span style="display:none">{_fbclid} {offer} {_offer_value:brand_name}</span></body></html>',
+      ),
+    );
     zip.addFile('fonts/../', Buffer.alloc(0));
     zip.addFile('js/./', Buffer.alloc(0));
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kt-zip-'));
@@ -146,11 +151,11 @@ describe('Keitaro served page', () => {
     expect(html).toContain('{offer}');
     const items = await runStaticChecks(unpacked.projectPath, defaultRules(), {
       profile: 'keitaro',
-      requireOfferLink: true,
+      keitaroKind: 'landing',
     });
     expect(items.some((item) => item.name === STATIC_CHECK_NAMES.form)).toBe(false);
     expect(items.some((item) => item.name === STATIC_CHECK_NAMES.split)).toBe(false);
-    expect(items.find((item) => item.name === 'Проверка перехода на оффер')?.status).toBe('passed');
+    expect(items.find((item) => item.name === KEITARO_CHECK_NAMES.macros)?.status).toBe('passed');
     fs.rmSync(dir, { recursive: true, force: true });
   });
 });

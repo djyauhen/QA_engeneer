@@ -348,7 +348,7 @@ export class CheckOrchestrator {
         if (check.keitaro) {
           return runStaticChecks(check.projectPath, rules, {
             profile: 'keitaro',
-            requireOfferLink: check.keitaro.kind === 'landing',
+            keitaroKind: check.keitaro.kind,
           });
         }
         return this.staticChecks.run(check.projectPath, rules);
