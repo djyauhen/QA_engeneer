@@ -53,6 +53,12 @@ export const STATIC_CHECK_NAMES = {
   split: 'Проверка обязательных сплитов',
 } as const;
 
+export const KEITARO_CHECK_NAMES = {
+  protection: 'Проверка отсутствия защитного SVG',
+  macros: 'Проверка макросов Кейтаро',
+  suspicious: 'Проверка подозрительного кода',
+} as const;
+
 const SPLIT_TITLE = '{{split.title}}';
 const SPLIT_BANNER = '{{split.bannerUrl}}';
 
@@ -93,60 +99,157 @@ function toFinding(text: string): { text: string; file?: string } {
 export async function runStaticChecks(
   projectPath: string,
   rules: AdminRules,
-  options?: { profile?: 'aio' | 'keitaro'; requireOfferLink?: boolean },
+  options?: { profile?: 'aio' | 'keitaro'; keitaroKind?: 'landing' | 'offer' },
 ): Promise<StaticItem[]> {
   const keitaro = options?.profile === 'keitaro';
+  const keitaroKind = options?.keitaroKind === 'offer' ? 'offer' : 'landing';
   const structure = keitaro ? await checkKeitaroStructure(projectPath) : await checkStructure(projectPath);
   const rest = await Promise.all([
-    checkPhp(projectPath),
-    checkImages(projectPath, rules),
-    checkLinkedFiles(projectPath),
-    checkExternal(projectPath, rules),
-    checkDates(projectPath),
-    checkUtf8(projectPath),
-    checkFavicon(projectPath),
+    checkPhp(projectPath, keitaro),
+    checkImages(projectPath, rules, keitaro),
+    checkLinkedFiles(projectPath, keitaro),
+    checkExternal(projectPath, rules, keitaro),
+    checkDates(projectPath, keitaro),
+    checkUtf8(projectPath, keitaro),
+    checkFavicon(projectPath, keitaro),
     checkStealer(projectPath, rules),
-    checkStyleTags(projectPath),
+    ...(keitaro ? [checkKeitaroProtection(projectPath)] : []),
+    checkStyleTags(projectPath, keitaro),
     ...(keitaro
-      ? []
+      ? [checkKeitaroMacros(projectPath, keitaroKind)]
       : [checkLegacy(projectPath, rules), checkFormMacros(projectPath, rules), checkTracker(projectPath), checkSvg(projectPath)]),
     checkCacheBuster(projectPath),
-    checkLargeScripts(projectPath, rules),
+    checkLargeScripts(projectPath, rules, keitaro),
     checkCss(projectPath, rules),
-    checkUnwanted(projectPath, rules),
-    checkBase64(projectPath, rules),
+    checkUnwanted(projectPath, rules, keitaro),
+    ...(keitaro ? [checkSuspicious(projectPath)] : []),
+    checkBase64(projectPath, rules, keitaro),
     ...(keitaro ? [] : [checkCdn(projectPath)]),
   ]);
-  const items = [structure, ...rest];
-  if (keitaro && options?.requireOfferLink) items.push(await checkKeitaroOfferLink(projectPath));
-  return items;
+  return [structure, ...rest];
 }
 
-const KEITARO_OFFER_LINK = 'Проверка перехода на оффер';
+const KEITARO_FOLDERS = ['img', 'images', 'css', 'styles', 'fonts', 'font', 'js', 'video', 'assets'];
+const KEITARO_ASSETS_EXT = [
+  '.jpg',
+  '.jpeg',
+  '.png',
+  '.gif',
+  '.svg',
+  '.webp',
+  '.avif',
+  '.ico',
+  '.css',
+  '.js',
+  '.woff',
+  '.woff2',
+  '.ttf',
+  '.otf',
+  '.eot',
+  '.mp4',
+  '.webm',
+];
+const KEITARO_HIDDEN_SPAN =
+  '<span style="display:none">{_fbclid} {offer} {_offer_value:brand_name}</span>';
+const KEITARO_OFFER_MACRO = /\{offer(?::[^}]*)?\}/;
+const KEITARO_FORM_MACRO = '{_form}';
+const PROTECTION_NAME = /^(imgsec|secimg)(?:\.[a-z0-9]+)?\.svg$/i;
+const FORBIDDEN_STEALER_NAMES = new Set(['sec-img.svg', 'sec_img.svg']);
+const PROTECTION_REF = /(?:imgsec|secimg)(?:\.[a-z0-9]+)?\.svg|sec-img\.svg|sec_img\.svg/i;
+const PHP_TAG = /<\?(?:php|=)/i;
+const KEITARO_PHP_TEXT_EXT = new Set(['.html', '.htm', '.css', '.js', '.svg']);
+const FROM_CHAR_CODE_LIMIT = 8;
+const SUSPICIOUS_PATTERNS: Array<{ name: string; regex: RegExp }> = [
+  {
+    name: 'работа с буфером обмена',
+    regex: /navigator\.clipboard|clipboard\.writeText|execCommand\s*\(\s*['"]copy['"]/i,
+  },
+  {
+    name: 'команда оболочки',
+    regex:
+      /\b(?:powershell|cmd\.exe|mshta|bitsadmin|certutil|Invoke-WebRequest|DownloadString)\b|\bIEX\s*\(/i,
+  },
+  {
+    name: 'динамическое выполнение кода',
+    regex: /\beval\s*\(|\bnew\s+Function\s*\(|\b(?:window|globalThis|self)\s*\[\s*['"]eval['"]\s*\]/i,
+  },
+  {
+    name: 'динамическое создание script',
+    regex: /createElement\s*\(\s*['"]script['"]\s*\)/i,
+  },
+  {
+    name: 'javascript: URL',
+    regex: /javascript\s*:/i,
+  },
+  {
+    name: 'таймер со строковым кодом',
+    regex: /\bset(?:Timeout|Interval)\s*\(\s*['"`]/i,
+  },
+];
+
+function isRootFaviconFile(fileName: string): boolean {
+  const ext = path.extname(fileName).toLowerCase();
+  const base = path.basename(fileName, path.extname(fileName)).toLowerCase();
+  return base === 'favicon' && ALLOWED_EXT.favicon.includes(ext);
+}
+
+function isUtf8Label(value: string): boolean {
+  return value.trim().toLowerCase().replace(/-/g, '') === 'utf8';
+}
+
+function isAllowedExternalUrl(rawUrl: string, prefixes: string[]): boolean {
+  let url = String(rawUrl).trim().replace(/\/+$/, '');
+  if (url.startsWith('//')) url = `https:${url}`;
+  url = url.replace(/^[a-z][a-z0-9+.-]*:/i, (scheme) => scheme.toLowerCase());
+  const lower = url.toLowerCase();
+  return prefixes.some((prefix) => {
+    const normalized = prefix.toLowerCase();
+    if (!lower.startsWith(normalized)) return false;
+    const next = lower.charAt(normalized.length);
+    return next === '' || next === '/' || next === '?' || next === '#';
+  });
+}
 
 async function checkKeitaroStructure(projectPath: string): Promise<StaticItem> {
+  const errors: string[] = [];
   const resolved = resolveLandingFolder(projectPath);
   if (!resolved.ok) return item(STATIC_CHECK_NAMES.structure, 'failed', resolved.errors);
   const contents = await fs.promises.readdir(resolved.landingFolder);
   const filtered = contents.filter((entry) => !IGNORED.includes(entry));
-  if (!REQUIRED_FILES.some((file) => filtered.includes(file))) {
-    return item(STATIC_CHECK_NAMES.structure, 'failed', ['В папке лендинга отсутствуют файлы index.html или index.php']);
+  if (!filtered.includes('index.html')) {
+    errors.push('В папке лендинга отсутствует файл index.html');
   }
-  return item(STATIC_CHECK_NAMES.structure, 'passed', []);
-}
-
-async function checkKeitaroOfferLink(projectPath: string): Promise<StaticItem> {
-  const resolved = resolveLandingFolder(projectPath);
-  if (!resolved.ok) return item(KEITARO_OFFER_LINK, 'failed', resolved.errors);
-  const indexName = (await fs.promises.readdir(resolved.landingFolder)).find((file) => REQUIRED_FILES.includes(file));
-  if (!indexName) return item(KEITARO_OFFER_LINK, 'failed', ['В папке лендинга отсутствуют файлы index.html или index.php']);
-  const read = await readFileUtf8(path.join(resolved.landingFolder, indexName));
-  if (!read.ok) return item(KEITARO_OFFER_LINK, 'failed', [`Не удалось прочитать ${indexName}`]);
-  const linked = /\{offer(?::[^}]*)?\}/.test(read.content) || read.content.includes('/?_lp=1');
-  if (!linked) {
-    return item(KEITARO_OFFER_LINK, 'failed', ['В index нет перехода {offer}, {offer:…} или /?_lp=1']);
+  for (const folder of KEITARO_FOLDERS) {
+    if (!filtered.includes(folder)) continue;
+    const folderPath = path.join(resolved.landingFolder, folder);
+    let stats: fs.Stats;
+    try {
+      stats = await fs.promises.stat(folderPath);
+    } catch {
+      errors.push(`Не удалось прочитать папку ${folder}`);
+      continue;
+    }
+    if (!stats.isDirectory()) {
+      errors.push(`${folderPath}: ожидался каталог`);
+      continue;
+    }
+    const listed = await listAssetFiles(folderPath, folder);
+    if (listed.error) {
+      errors.push(listed.error);
+      continue;
+    }
+    const validExtensions = folder === 'assets' ? KEITARO_ASSETS_EXT : (ALLOWED_EXT[folder] ?? []);
+    const invalid = listed.files.filter((file) => !validExtensions.includes(path.extname(file).toLowerCase()));
+    if (invalid.length > 0) {
+      errors.push(`В папке ${folder} обнаружены файлы с неподходящими расширениями: ${invalid.join(', ')}`);
+    }
   }
-  return item(KEITARO_OFFER_LINK, 'passed', []);
+  const allowed = new Set(['index.html', ...KEITARO_FOLDERS, ...filtered.filter((file) => isRootFaviconFile(file))]);
+  const extra = filtered.filter((entry) => !allowed.has(entry));
+  if (extra.length > 0) {
+    errors.push(`В корне папки лендинга обнаружены лишние файлы или папки: ${extra.join(', ')}`);
+  }
+  return item(STATIC_CHECK_NAMES.structure, errors.length ? 'failed' : 'passed', errors);
 }
 
 async function fileExists(filePath: string): Promise<boolean> {
@@ -259,10 +362,14 @@ async function checkStructure(projectPath: string): Promise<StaticItem> {
   return item(STATIC_CHECK_NAMES.structure, errors.length ? 'failed' : 'passed', errors);
 }
 
-async function checkPhp(projectPath: string): Promise<StaticItem> {
+async function checkPhp(projectPath: string, keitaro = false): Promise<StaticItem> {
   const errors: string[] = [];
   const resolved = resolveLandingFolder(projectPath);
   if (!resolved.ok) return item(STATIC_CHECK_NAMES.php, 'failed', resolved.errors);
+  if (keitaro) {
+    await walkKeitaroPhp(resolved.landingFolder, resolved.landingFolder, errors);
+    return item(STATIC_CHECK_NAMES.php, errors.length ? 'failed' : 'passed', errors);
+  }
   await walkFilesByExtensionsAsync(resolved.landingFolder, ['.html', '.php'], async (filePath) => {
     const rel = relFromLanding(resolved.landingFolder, filePath);
     const read = await readFileUtf8(filePath);
@@ -278,7 +385,47 @@ async function checkPhp(projectPath: string): Promise<StaticItem> {
   return item(STATIC_CHECK_NAMES.php, errors.length ? 'failed' : 'passed', errors);
 }
 
-async function checkImages(projectPath: string, rules: AdminRules): Promise<StaticItem> {
+async function walkKeitaroPhp(landingFolder: string, dir: string, errors: string[]): Promise<void> {
+  let items: string[];
+  try {
+    items = await fs.promises.readdir(dir);
+  } catch {
+    errors.push(`${relFromLanding(landingFolder, dir) || '.'}: не удалось прочитать каталог`);
+    return;
+  }
+  for (const name of items) {
+    const filePath = path.join(dir, name);
+    let stats: fs.Stats;
+    try {
+      stats = await fs.promises.stat(filePath);
+    } catch {
+      errors.push(`${relFromLanding(landingFolder, filePath)}: не удалось прочитать файл`);
+      continue;
+    }
+    if (stats.isDirectory()) {
+      await walkKeitaroPhp(landingFolder, filePath, errors);
+      continue;
+    }
+    const ext = path.extname(name).toLowerCase();
+    const rel = relFromLanding(landingFolder, filePath);
+    if (ext === '.php') {
+      errors.push(`Запрещён PHP-файл: ${rel}`);
+      continue;
+    }
+    if (!KEITARO_PHP_TEXT_EXT.has(ext)) continue;
+    const read = await readFileUtf8(filePath);
+    if (!read.ok) {
+      errors.push(`${rel}: не удалось прочитать файл`);
+      continue;
+    }
+    if (PHP_TAG.test(read.content)) {
+      const lines = linesForRegexMatches(read.content, /<\?(?:php|=)/gi);
+      errors.push(`${rel}: обнаружен PHP${formatLinesSuffix(lines)}`);
+    }
+  }
+}
+
+async function checkImages(projectPath: string, rules: AdminRules, keitaro = false): Promise<StaticItem> {
   const errors: string[] = [];
   const warnings: string[] = [];
   const resolved = resolveLandingFolder(projectPath);
@@ -294,6 +441,7 @@ async function checkImages(projectPath: string, rules: AdminRules): Promise<Stat
     '.svg',
     '.avif',
   ])) {
+    if (keitaro && path.extname(imagePath).toLowerCase() === '.gif') continue;
     const size = (await fs.promises.stat(imagePath)).size;
     const rel = relFromLanding(resolved.landingFolder, imagePath);
     if (size > failedBytes) errors.push(`${rel} — размер больше ${rules.image_failed_kb} KB (${(size / 1024).toFixed(1)} KB)`);
@@ -312,12 +460,15 @@ async function checkImages(projectPath: string, rules: AdminRules): Promise<Stat
  * Chrome is not required here: the same tags are read from the file. Tags injected only
  * after client-side script execution are not visible to this parser.
  */
-async function checkLinkedFiles(projectPath: string): Promise<StaticItem> {
+async function checkLinkedFiles(projectPath: string, keitaro = false): Promise<StaticItem> {
   const errors: string[] = [];
   const resolved = resolveLandingFolder(projectPath);
   if (!resolved.ok) return item(STATIC_CHECK_NAMES.linked, 'failed', resolved.errors);
-  const indexFile = (await fs.promises.readdir(resolved.landingFolder)).find((file) => REQUIRED_FILES.includes(file));
-  if (!indexFile) return item(STATIC_CHECK_NAMES.linked, 'failed', ['Не найден файл index.html или index.php']);
+  const names = await fs.promises.readdir(resolved.landingFolder);
+  const indexFile = keitaro ? (names.includes('index.html') ? 'index.html' : undefined) : names.find((file) => REQUIRED_FILES.includes(file));
+  if (!indexFile) {
+    return item(STATIC_CHECK_NAMES.linked, 'failed', [keitaro ? 'Не найден файл index.html' : 'Не найден файл index.html или index.php']);
+  }
   const read = await readFileUtf8(path.join(resolved.landingFolder, indexFile));
   const source = read.ok ? read.content : '';
   const tagRe = /<(link|script)\b([^>]*)>/gi;
@@ -343,23 +494,27 @@ async function checkLinkedFiles(projectPath: string): Promise<StaticItem> {
   return item(STATIC_CHECK_NAMES.linked, errors.length ? 'failed' : 'passed', errors);
 }
 
-async function checkExternal(projectPath: string, rules: AdminRules): Promise<StaticItem> {
+async function checkExternal(projectPath: string, rules: AdminRules, keitaro = false): Promise<StaticItem> {
   const resolved = resolveLandingFolder(projectPath);
   if (!resolved.ok) return item(STATIC_CHECK_NAMES.external, 'failed', resolved.errors);
   const errors: string[] = [];
-  const httpRegex = /https?:\/\/[^\s"'<>]+/g;
-  for (const file of await getAllFilesByExtensionsAsync(resolved.landingFolder, ['.html', '.php', '.css', '.js'])) {
+  const httpRegex = keitaro ? /(?:https?:)?\/\/[A-Za-z0-9][^\s"'>]*/gi : /https?:\/\/[^\s"'<>]+/g;
+  const extensions = keitaro ? ['.html', '.htm', '.php', '.css', '.js', '.mjs', '.svg'] : ['.html', '.php', '.css', '.js'];
+  for (const file of await getAllFilesByExtensionsAsync(resolved.landingFolder, extensions)) {
     const rel = relFromLanding(resolved.landingFolder, file);
     const read = await readFileUtf8(file);
     if (!read.ok) {
       errors.push(`${rel}: не удалось прочитать файл`);
       continue;
     }
-    const content = read.content.replace(/<svg[\s\S]*?<\/svg>/gi, '');
+    const ext = path.extname(file).toLowerCase();
+    const content = keitaro && ext === '.svg' ? read.content : read.content.replace(/<svg[\s\S]*?<\/svg>/gi, '');
     const matches = content.match(httpRegex) ?? [];
     for (const url of matches) {
-      const cleanUrl = url.trim().replace(/\/+$/, '');
-      if (rules.allowed_external_prefixes.some((prefix) => cleanUrl.startsWith(prefix))) continue;
+      const allowed = keitaro
+        ? isAllowedExternalUrl(url, rules.allowed_external_prefixes)
+        : rules.allowed_external_prefixes.some((prefix) => url.trim().replace(/\/+$/, '').startsWith(prefix));
+      if (allowed) continue;
       const lines = linesForSubstring(read.content, url, 20);
       errors.push(`${rel} содержит внешнюю ссылку: ${url}${formatLinesSuffix(lines)}`);
     }
@@ -367,17 +522,30 @@ async function checkExternal(projectPath: string, rules: AdminRules): Promise<St
   return item(STATIC_CHECK_NAMES.external, errors.length ? 'failed' : 'passed', errors);
 }
 
-async function checkDates(projectPath: string): Promise<StaticItem> {
+async function checkDates(projectPath: string, keitaro = false): Promise<StaticItem> {
   const resolved = resolveLandingFolder(projectPath);
   if (!resolved.ok) return item(STATIC_CHECK_NAMES.dates, 'failed', [resolved.errors.join('; ')]);
-  const indexFile = (await fs.promises.readdir(resolved.landingFolder)).find((file) => file === 'index.html' || file === 'index.php');
-  if (!indexFile) return item(STATIC_CHECK_NAMES.dates, 'failed', ['Файл index.html или index.php не найден']);
+  const names = await fs.promises.readdir(resolved.landingFolder);
+  const indexFile = keitaro
+    ? names.includes('index.html')
+      ? 'index.html'
+      : undefined
+    : names.find((file) => file === 'index.html' || file === 'index.php');
+  if (!indexFile) {
+    return item(STATIC_CHECK_NAMES.dates, 'failed', [keitaro ? 'Файл index.html не найден' : 'Файл index.html или index.php не найден']);
+  }
   const read = await readFileUtf8(path.join(resolved.landingFolder, indexFile));
   if (!read.ok) return item(STATIC_CHECK_NAMES.dates, 'failed', [`Не удалось прочитать ${indexFile}`]);
-  const withoutSvg = read.content.replace(/<svg[\s\S]*?<\/svg>/gi, '');
+  const withoutSvg = keitaro
+    ? read.content
+        .replace(/<svg[\s\S]*?<\/svg>/gi, '')
+        .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
+        .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '')
+    : read.content.replace(/<svg[\s\S]*?<\/svg>/gi, '');
   const withoutAttributes = withoutSvg.replace(/<[^>]*=["'].*?\b\d+[./\s]\d+.*?["'][^>]*>/gi, '');
-  const dateRegex =
-    /\b(?:\d{1,2}[./-]\d{1,2}[./-]\d{2,4}|\d{1,2}\s+(?:january|february|march|april|may|june|july|august|september|october|november|december)|(?:january|february|march|april|may|june|july|august|september|october|november|december)\s+\d{1,2}(?:,\s*\d{4})?)\b(?![-\d\s]{2,})/gi;
+  const dateRegex = keitaro
+    ? /\b(?:\d{1,2}[./-]\d{1,2}[./-]\d{4}|\d{1,2}\s+(?:january|february|march|april|may|june|july|august|september|october|november|december)|(?:january|february|march|april|may|june|july|august|september|october|november|december)\s+\d{1,2}(?:,\s*\d{4})?)\b(?![-\d\s]{2,})/gi
+    : /\b(?:\d{1,2}[./-]\d{1,2}[./-]\d{2,4}|\d{1,2}\s+(?:january|february|march|april|may|june|july|august|september|october|november|december)|(?:january|february|march|april|may|june|july|august|september|october|november|december)\s+\d{1,2}(?:,\s*\d{4})?)\b(?![-\d\s]{2,})/gi;
   const phoneRegex = /\b\d{1,3}[-\s]\d{1,3}[-\s]\d{1,4}\b/;
   const dates = (withoutAttributes.match(dateRegex) ?? []).filter((date) => !phoneRegex.test(date));
   if (dates.length === 0) return item(STATIC_CHECK_NAMES.dates, 'passed', []);
@@ -391,16 +559,16 @@ async function checkDates(projectPath: string): Promise<StaticItem> {
   ]);
 }
 
-async function checkUtf8(projectPath: string): Promise<StaticItem> {
+async function checkUtf8(projectPath: string, keitaro = false): Promise<StaticItem> {
   const resolved = resolveLandingFolder(projectPath);
   if (!resolved.ok) return item(STATIC_CHECK_NAMES.utf8, 'failed', resolved.errors);
   const indexFiles: string[] = [];
-  for (const name of ['index.html', 'index.php']) {
+  for (const name of keitaro ? ['index.html'] : ['index.html', 'index.php']) {
     const filePath = path.join(resolved.landingFolder, name);
     if (await fileExists(filePath)) indexFiles.push(filePath);
   }
   if (indexFiles.length === 0) {
-    return item(STATIC_CHECK_NAMES.utf8, 'failed', ['Файл index.html или index.php не найден']);
+    return item(STATIC_CHECK_NAMES.utf8, 'failed', [keitaro ? 'Файл index.html не найден' : 'Файл index.html или index.php не найден']);
   }
   const errors: string[] = [];
   for (const filePath of indexFiles) {
@@ -411,7 +579,7 @@ async function checkUtf8(projectPath: string): Promise<StaticItem> {
       continue;
     }
     const tags = collectMeta(read.content);
-    const valid = tags.some((tag) => hasValidUtf8Meta(tag.tag));
+    const valid = tags.some((tag) => hasValidUtf8Meta(tag.tag, keitaro));
     if (valid) continue;
     const charsets = declaredCharsets(tags.map((tag) => tag.tag));
     const details =
@@ -434,9 +602,14 @@ function attrValue(tag: string, regex: RegExp): string {
   return String(match[1] || match[2] || match[3] || '').trim();
 }
 
-function hasValidUtf8Meta(tag: string): boolean {
-  if (attrValue(tag, CHARSET_ATTR_REGEX).toLowerCase() === 'utf-8') return true;
+function hasValidUtf8Meta(tag: string, keitaro = false): boolean {
+  const charset = attrValue(tag, CHARSET_ATTR_REGEX);
+  if (keitaro ? isUtf8Label(charset) : charset.toLowerCase() === 'utf-8') return true;
   if (attrValue(tag, HTTP_EQUIV_ATTR_REGEX).toLowerCase() !== 'content-type') return false;
+  if (keitaro) {
+    const declared = attrValue(tag, CONTENT_ATTR_REGEX).match(/\bcharset\s*=\s*([^\s;]+)/i);
+    return Boolean(declared && isUtf8Label(declared[1]));
+  }
   return /\bcharset\s*=\s*utf-8\b/i.test(attrValue(tag, CONTENT_ATTR_REGEX).toLowerCase());
 }
 
@@ -466,23 +639,34 @@ function collectMeta(content: string): Array<{ tag: string; line: number }> {
   return tags;
 }
 
-async function checkFavicon(projectPath: string): Promise<StaticItem> {
+async function checkFavicon(projectPath: string, keitaro = false): Promise<StaticItem> {
   const resolved = resolveLandingFolder(projectPath);
   if (!resolved.ok) return item(STATIC_CHECK_NAMES.favicon, 'warning', [resolved.errors.join('; ')]);
-  const indexFile = (await fs.promises.readdir(resolved.landingFolder)).find((file) => file === 'index.html' || file === 'index.php');
-  if (!indexFile) return item(STATIC_CHECK_NAMES.favicon, 'failed', ['Файл index.html или index.php не найден']);
+  const names = await fs.promises.readdir(resolved.landingFolder);
+  const indexFile = keitaro
+    ? names.includes('index.html')
+      ? 'index.html'
+      : undefined
+    : names.find((file) => file === 'index.html' || file === 'index.php');
+  if (!indexFile) {
+    return item(STATIC_CHECK_NAMES.favicon, 'failed', [keitaro ? 'Файл index.html не найден' : 'Файл index.html или index.php не найден']);
+  }
   const read = await readFileUtf8(path.join(resolved.landingFolder, indexFile));
   if (!read.ok) return item(STATIC_CHECK_NAMES.favicon, 'failed', [`Не удалось прочитать ${indexFile}`]);
   const warnings: string[] = [];
-  const linkRe = /<link\s+[^>]*rel=["'](?:icon|shortcut icon)["'][^>]*>/i;
+  const linkRe = keitaro
+    ? /<link\b[^>]*\brel\s*=\s*["'](?:icon|shortcut icon)["'][^>]*>/i
+    : /<link\s+[^>]*rel=["'](?:icon|shortcut icon)["'][^>]*>/i;
   const linkMatch = read.content.match(linkRe);
-  const hrefMatch = linkMatch?.[0].match(/href=["']([^"']+)["']/i);
+  const hrefMatch = keitaro
+    ? linkMatch?.[0].match(/\bhref\s*=\s*["']([^"']+)["']/i)
+    : linkMatch?.[0].match(/href=["']([^"']+)["']/i);
   const faviconPath = hrefMatch?.[1];
   if (!faviconPath) {
     const headIdx = read.content.search(/<head\b/i);
     const suffix = headIdx >= 0 ? formatLinesSuffix([lineNumberAtIndex(read.content, headIdx)]) : '';
     warnings.push(`Тег <link rel='icon'> или <link rel='shortcut icon'> не найден в <head>.${suffix}`);
-  } else if (/^[a-z][a-z0-9+.-]*:/i.test(faviconPath)) {
+  } else if (/^[a-z][a-z0-9+.-]*:/i.test(faviconPath) || (keitaro && faviconPath.startsWith('//'))) {
     const linkIdx = read.content.search(linkRe);
     const suffix = linkIdx >= 0 ? formatLinesSuffix([lineNumberAtIndex(read.content, linkIdx)]) : '';
     warnings.push(`Фавикон указан как внешний URL (${faviconPath}); проверка файла на диске пропущена.${suffix}`);
@@ -492,7 +676,7 @@ async function checkFavicon(projectPath: string): Promise<StaticItem> {
     const rootResolved = safeResolveUnderLanding(resolved.landingFolder, sanitized);
     if (rootResolved && await fileExists(rootResolved)) exists = true;
     else {
-      for (const folder of ['img', 'images']) {
+      for (const folder of keitaro ? ['assets', 'images', 'img'] : ['img', 'images']) {
         const folderPath = path.resolve(resolved.landingFolder, folder, path.basename(sanitized));
         if (isPathInsideRoot(resolved.landingFolder, folderPath) && await fileExists(folderPath)) {
           exists = true;
@@ -534,10 +718,21 @@ async function checkStealer(projectPath: string, rules: AdminRules): Promise<Sta
   return item(STATIC_CHECK_NAMES.stealer, errors.length ? 'failed' : 'passed', errors);
 }
 
-async function checkStyleTags(projectPath: string): Promise<StaticItem> {
+async function checkStyleTags(projectPath: string, keitaro = false): Promise<StaticItem> {
   const errors: string[] = [];
   const resolved = resolveLandingFolder(projectPath);
   if (!resolved.ok) return item(STATIC_CHECK_NAMES.style, 'failed', resolved.errors);
+  if (keitaro) {
+    const indexPath = path.join(resolved.landingFolder, 'index.html');
+    if (!(await fileExists(indexPath))) return item(STATIC_CHECK_NAMES.style, 'failed', ['Файл index.html не найден']);
+    const read = await readFileUtf8(indexPath);
+    if (!read.ok) return item(STATIC_CHECK_NAMES.style, 'failed', ['index.html: не удалось прочитать файл']);
+    const lines = linesForRegexMatches(read.content, /<style\b[^>]*>/gi);
+    if (lines.length > 0) {
+      errors.push(`index.html: запрещён тег <style> (подключайте стили через внешние .css)${formatLinesSuffix(lines)}`);
+    }
+    return item(STATIC_CHECK_NAMES.style, errors.length ? 'failed' : 'passed', errors);
+  }
   await walkFilesByExtensionsAsync(resolved.landingFolder, ['.html', '.php'], async (filePath) => {
     const rel = relFromLanding(resolved.landingFolder, filePath);
     const read = await readFileUtf8(filePath);
@@ -799,11 +994,29 @@ function collectCssRefs(content: string): Array<{ value: string; index: number }
   return refs;
 }
 
-async function checkLargeScripts(projectPath: string, rules: AdminRules): Promise<StaticItem> {
+async function checkLargeScripts(projectPath: string, rules: AdminRules, keitaro = false): Promise<StaticItem> {
   const resolved = resolveLandingFolder(projectPath);
   if (!resolved.ok) return item(STATIC_CHECK_NAMES.scripts, 'failed', resolved.errors);
   const errors: string[] = [];
   const scriptRe = /<script\b([^>]*)>([\s\S]*?)<\/script>/gi;
+  if (keitaro) {
+    const indexPath = path.join(resolved.landingFolder, 'index.html');
+    if (!(await fileExists(indexPath))) return item(STATIC_CHECK_NAMES.scripts, 'failed', ['Файл index.html не найден']);
+    const read = await readFileUtf8(indexPath);
+    if (!read.ok) return item(STATIC_CHECK_NAMES.scripts, 'failed', ['index.html: не удалось прочитать файл']);
+    scriptRe.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = scriptRe.exec(read.content)) !== null) {
+      if (/class=["'].*\bwhitelist\b.*["']/.test(match[1])) continue;
+      const lines = match[2].split('\n').filter((line) => line.trim().length > 0);
+      if (lines.length > rules.inline_script_max_nonempty_lines) {
+        errors.push(
+          `index.html: встроенный <script> без class="whitelist" содержит более ${rules.inline_script_max_nonempty_lines} непустых строк (${lines.length})${formatLinesSuffix([lineNumberAtIndex(read.content, match.index)])}`,
+        );
+      }
+    }
+    return item(STATIC_CHECK_NAMES.scripts, errors.length ? 'failed' : 'passed', errors);
+  }
   await walkFilesByExtensionsAsync(resolved.landingFolder, ['.html', '.php'], async (filePath) => {
     const rel = relFromLanding(resolved.landingFolder, filePath);
     const read = await readFileUtf8(filePath);
@@ -855,10 +1068,40 @@ async function checkCss(projectPath: string, rules: AdminRules): Promise<StaticI
   return item(STATIC_CHECK_NAMES.css, 'passed', []);
 }
 
-async function checkUnwanted(projectPath: string, rules: AdminRules): Promise<StaticItem> {
+async function checkUnwanted(projectPath: string, rules: AdminRules, keitaro = false): Promise<StaticItem> {
   const resolved = resolveLandingFolder(projectPath);
   if (!resolved.ok) return item(STATIC_CHECK_NAMES.unwanted, 'failed', resolved.errors);
   const errors: string[] = [];
+  if (keitaro) {
+    const patterns = [
+      { name: 'object', regex: /<object\b[^>]*>/gi },
+      { name: 'iframe', regex: /<iframe\b[^>]*>/gi },
+      { name: 'embed', regex: /<embed\b[^>]*>/gi },
+      { name: 'noscript', regex: /<noscript\b[^>]*>/gi },
+      { name: 'form', regex: /<form\b[^>]*>/gi },
+      { name: 'onload attribute', regex: /\bonload\s*=/gi },
+      { name: 'onerror attribute', regex: /\bonerror\s*=/gi },
+    ];
+    for (const file of await getAllFilesByExtensionsAsync(resolved.landingFolder, ['.html', '.htm', '.svg'])) {
+      const rel = relFromLanding(resolved.landingFolder, file);
+      const read = await readFileUtf8(file);
+      if (!read.ok) {
+        errors.push(`${rel}: не удалось прочитать файл`);
+        continue;
+      }
+      for (const pattern of patterns) {
+        pattern.regex.lastIndex = 0;
+        if (!pattern.regex.test(read.content)) continue;
+        const lines = linesForRegexMatches(read.content, pattern.regex);
+        errors.push(`${rel}: запрещённый элемент — ${pattern.name}${formatLinesSuffix(lines)}`);
+      }
+      if (path.extname(file).toLowerCase() === '.svg' && /<script\b/i.test(read.content)) {
+        const lines = linesForRegexMatches(read.content, /<script\b/gi);
+        errors.push(`${rel}: запрещённый элемент — script${formatLinesSuffix(lines)}`);
+      }
+    }
+    return item(STATIC_CHECK_NAMES.unwanted, errors.length ? 'failed' : 'passed', errors);
+  }
   const allowedObjects = [
     /<object[^>]*data="(?:img|images)\/secimg\.svg\?o=\{offer_id}&l=\{landing_id}"[^>]*>/i,
     /<img[^>]*src="(?:img|images)\/secimg\.svg"[^>]*>/i,
@@ -892,15 +1135,21 @@ async function checkUnwanted(projectPath: string, rules: AdminRules): Promise<St
   return item(STATIC_CHECK_NAMES.unwanted, errors.length ? 'failed' : 'passed', errors);
 }
 
-async function checkBase64(projectPath: string, rules: AdminRules): Promise<StaticItem> {
+async function checkBase64(projectPath: string, rules: AdminRules, keitaro = false): Promise<StaticItem> {
   const resolved = resolveLandingFolder(projectPath);
   if (!resolved.ok) return item(STATIC_CHECK_NAMES.base64, 'failed', resolved.errors);
   const errors: string[] = [];
-  const patterns = [
-    rules.forbidden_script_markers.includes('base64,') ? { name: 'base64', regex: /base64,/gi } : null,
-    rules.forbidden_script_markers.includes('atob') ? { name: 'atob', regex: /\batob\b/gi } : null,
-  ].filter((pattern): pattern is { name: string; regex: RegExp } => pattern != null);
-  for (const file of await getAllFilesByExtensionsAsync(resolved.landingFolder, ['.html', '.php', '.js', '.css'])) {
+  const patterns = keitaro
+    ? [
+        { name: 'base64', regex: /base64,/gi },
+        { name: 'atob', regex: /\batob\b/gi },
+      ]
+    : [
+        rules.forbidden_script_markers.includes('base64,') ? { name: 'base64', regex: /base64,/gi } : null,
+        rules.forbidden_script_markers.includes('atob') ? { name: 'atob', regex: /\batob\b/gi } : null,
+      ].filter((pattern): pattern is { name: string; regex: RegExp } => pattern != null);
+  const extensions = keitaro ? ['.html', '.htm', '.php', '.js', '.mjs', '.css', '.svg'] : ['.html', '.php', '.js', '.css'];
+  for (const file of await getAllFilesByExtensionsAsync(resolved.landingFolder, extensions)) {
     const rel = relFromLanding(resolved.landingFolder, file);
     const read = await readFileUtf8(file);
     if (!read.ok) {
@@ -956,6 +1205,130 @@ async function checkCdn(projectPath: string): Promise<StaticItem> {
     }
   }
   return item(STATIC_CHECK_NAMES.cdn, errors.length ? 'failed' : 'passed', errors);
+}
+
+async function walkAllFiles(dir: string, files: string[]): Promise<void> {
+  let items: string[];
+  try {
+    items = await fs.promises.readdir(dir);
+  } catch {
+    return;
+  }
+  for (const name of items) {
+    const filePath = path.join(dir, name);
+    let stats: fs.Stats;
+    try {
+      stats = await fs.promises.stat(filePath);
+    } catch {
+      continue;
+    }
+    if (stats.isDirectory()) await walkAllFiles(filePath, files);
+    else files.push(filePath);
+  }
+}
+
+async function checkKeitaroProtection(projectPath: string): Promise<StaticItem> {
+  const resolved = resolveLandingFolder(projectPath);
+  if (!resolved.ok) return item(KEITARO_CHECK_NAMES.protection, 'failed', resolved.errors);
+  const errors: string[] = [];
+  const files: string[] = [];
+  await walkAllFiles(resolved.landingFolder, files);
+  const scanExt = new Set(['.html', '.htm', '.js', '.mjs', '.css', '.svg']);
+  let hasIndexHtml = false;
+  for (const filePath of files) {
+    const rel = relFromLanding(resolved.landingFolder, filePath);
+    const base = path.basename(filePath);
+    const lower = base.toLowerCase();
+    if (FORBIDDEN_STEALER_NAMES.has(lower)) {
+      errors.push(`Запрещённые файлы стиллера: ${rel}`);
+    } else if (PROTECTION_NAME.test(base)) {
+      errors.push(`Защитный SVG больше не нужен: ${rel}`);
+    }
+    if (lower === 'index.html') hasIndexHtml = true;
+    if (!scanExt.has(path.extname(filePath).toLowerCase())) continue;
+    const read = await readFileUtf8(filePath);
+    if (!read.ok) {
+      errors.push(`${rel}: не удалось прочитать файл`);
+      continue;
+    }
+    if (PROTECTION_REF.test(read.content)) {
+      errors.push(`${rel}: защитный SVG больше не нужен`);
+    }
+  }
+  if (!hasIndexHtml) errors.push('Файл index.html не найден');
+  return item(KEITARO_CHECK_NAMES.protection, errors.length ? 'failed' : 'passed', errors);
+}
+
+async function checkKeitaroMacros(projectPath: string, kind: 'landing' | 'offer'): Promise<StaticItem> {
+  const resolved = resolveLandingFolder(projectPath);
+  if (!resolved.ok) return item(KEITARO_CHECK_NAMES.macros, 'failed', resolved.errors);
+  const errors: string[] = [];
+  const indexPath = path.join(resolved.landingFolder, 'index.html');
+  const indexRead = await readFileUtf8(indexPath);
+  if (!indexRead.ok) return item(KEITARO_CHECK_NAMES.macros, 'failed', ['Файл index.html не найден']);
+  const html = indexRead.content;
+  const spanIndex = html.indexOf(KEITARO_HIDDEN_SPAN);
+  const bodyClose = html.toLowerCase().lastIndexOf('</body>');
+  if (spanIndex < 0) {
+    errors.push(`В index.html нет обязательной строки ${KEITARO_HIDDEN_SPAN}`);
+  } else if (bodyClose < 0 || spanIndex > bodyClose) {
+    errors.push('Скрытая строка макросов Кейтаро должна стоять перед </body>');
+  }
+  const withoutHidden = spanIndex >= 0 ? html.replace(KEITARO_HIDDEN_SPAN, '') : html;
+  const hasOffer = KEITARO_OFFER_MACRO.test(withoutHidden);
+  const hasForm = withoutHidden.includes(KEITARO_FORM_MACRO);
+  if (kind === 'offer') {
+    if (!hasForm) errors.push('На странице оффера нет макроса {_form}');
+    if (hasOffer) errors.push('На странице оффера не должно быть перехода {offer}/{offer:…}');
+  } else if (hasOffer && hasForm) {
+    errors.push('На странице одновременно есть переход на оффер и {_form}');
+  } else if (!hasOffer && !hasForm) {
+    errors.push('На странице нет ни {offer}/{offer:…}, ни {_form}');
+  }
+  const scanExt = new Set(['.html', '.css', '.js']);
+  const files: string[] = [];
+  await walkAllFiles(resolved.landingFolder, files);
+  for (const filePath of files) {
+    if (!scanExt.has(path.extname(filePath).toLowerCase())) continue;
+    const rel = relFromLanding(resolved.landingFolder, filePath);
+    const read = await readFileUtf8(filePath);
+    if (!read.ok) {
+      errors.push(`${rel}: не удалось прочитать файл`);
+      continue;
+    }
+    if (read.content.includes('{link}')) {
+      errors.push(`${rel}: запрещён макрос {link}${formatLinesSuffix(linesForSubstring(read.content, '{link}', 50))}`);
+    }
+    if (read.content.includes('{{')) {
+      errors.push(`${rel}: запрещены макросы AIO${formatLinesSuffix(linesForSubstring(read.content, '{{', 50))}`);
+    }
+  }
+  return item(KEITARO_CHECK_NAMES.macros, errors.length ? 'failed' : 'passed', errors);
+}
+
+async function checkSuspicious(projectPath: string): Promise<StaticItem> {
+  const resolved = resolveLandingFolder(projectPath);
+  if (!resolved.ok) return item(KEITARO_CHECK_NAMES.suspicious, 'failed', resolved.errors);
+  const errors: string[] = [];
+  const scanExt = ['.html', '.htm', '.js', '.mjs', '.css', '.svg', '.php'];
+  for (const filePath of await getAllFilesByExtensionsAsync(resolved.landingFolder, scanExt)) {
+    const rel = relFromLanding(resolved.landingFolder, filePath);
+    const read = await readFileUtf8(filePath);
+    if (!read.ok) {
+      errors.push(`${rel}: не удалось прочитать файл`);
+      continue;
+    }
+    for (const pattern of SUSPICIOUS_PATTERNS) {
+      if (!pattern.regex.test(read.content)) continue;
+      const lines = linesForRegexMatches(read.content, pattern.regex);
+      errors.push(`${rel}: ${pattern.name}${formatLinesSuffix(lines)}`);
+    }
+    const fromCharCodeCount = (read.content.match(/\bfromCharCode\s*\(/gi) || []).length;
+    if (fromCharCodeCount >= FROM_CHAR_CODE_LIMIT) {
+      errors.push(`${rel}: частое использование fromCharCode (${fromCharCodeCount})`);
+    }
+  }
+  return item(KEITARO_CHECK_NAMES.suspicious, errors.length ? 'failed' : 'passed', errors);
 }
 
 export function failedSplitCheck(message: string): StaticItem {

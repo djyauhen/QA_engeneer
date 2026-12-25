@@ -6,6 +6,8 @@ import { errorText } from '../core/http-error';
 import { formatTimestamp, inputValue } from '../core/format';
 import { AiProfileChoice, KeitaroCatalogItem } from '../core/models';
 
+type KeitaroTab = KeitaroCatalogItem['kind'];
+
 @Component({
   selector: 'app-keitaro-launch',
   template: `
@@ -42,36 +44,61 @@ import { AiProfileChoice, KeitaroCatalogItem } from '../core/models';
       <p>Загрузка…</p>
     } @else if (loaded() && items().length === 0) {
       <p class="empty">В каталоге Кейтаро нет записей.</p>
-    } @else if (loaded() && filtered().length === 0) {
-      <p class="empty">Ничего не найдено.</p>
     } @else if (loaded()) {
-      <div class="table-scroll">
-        <table class="data catalog" aria-label="Каталог Кейтаро">
-          <thead>
-            <tr>
-              <th class="id">id</th>
-              <th>Тип</th>
-              <th class="name">Название</th>
-              <th class="created">Создано</th>
-            </tr>
-          </thead>
-          <tbody>
-            @for (row of filtered(); track row.human_id; let index = $index) {
-              <tr
-                class="clickable"
-                [id]="'kt-row-' + row.human_id"
-                tabindex="0"
-                (click)="launchRow(row)"
-                (keydown)="onRowKey($event, row, index)"
-              >
-                <td class="mono id">{{ row.id }}</td>
-                <td>{{ kindLabel(row.kind) }}</td>
-                <td class="name">{{ row.name }}</td>
-                <td class="created">{{ formatTimestamp(row.created_at) }}</td>
-              </tr>
-            }
-          </tbody>
-        </table>
+      <div class="catalog-kinds" role="tablist" aria-label="Тип записи">
+        @for (tab of tabs; track tab) {
+          <button
+            type="button"
+            role="tab"
+            class="secondary"
+            [id]="'kt-tab-' + tab"
+            [class.catalog-kind-active]="kind() === tab"
+            [attr.aria-selected]="kind() === tab"
+            [attr.aria-controls]="'kt-panel-' + tab"
+            [attr.tabindex]="kind() === tab ? 0 : -1"
+            (click)="selectTab(tab)"
+            (keydown)="onTabKey($event, tab)"
+          >
+            {{ tabLabel(tab) }}
+          </button>
+        }
+      </div>
+      <div
+        class="catalog-panel"
+        role="tabpanel"
+        [id]="'kt-panel-' + kind()"
+        [attr.aria-labelledby]="'kt-tab-' + kind()"
+      >
+        @if (filtered().length === 0) {
+          <p class="empty">{{ emptyText() }}</p>
+        } @else {
+          <div class="table-scroll">
+            <table class="data catalog" [attr.aria-label]="tabLabel(kind())">
+              <thead>
+                <tr>
+                  <th class="id" scope="col">id</th>
+                  <th class="name" scope="col">Название</th>
+                  <th class="created" scope="col">Создано</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (row of filtered(); track row.human_id; let index = $index) {
+                  <tr
+                    class="clickable"
+                    [id]="'kt-row-' + row.human_id"
+                    tabindex="0"
+                    (click)="launchRow(row)"
+                    (keydown)="onRowKey($event, row, index)"
+                  >
+                    <td class="mono id">{{ row.id }}</td>
+                    <td class="name">{{ row.name }}</td>
+                    <td class="created">{{ formatTimestamp(row.created_at) }}</td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        }
       </div>
     }
   `,
@@ -90,19 +117,17 @@ export class KeitaroLaunchComponent {
   readonly refreshError = signal('');
   readonly launchError = signal('');
   readonly launching = signal(false);
+  readonly kind = signal<KeitaroTab>('landing');
+  readonly tabs: KeitaroTab[] = ['landing', 'offer'];
   readonly inputValue = inputValue;
   readonly formatTimestamp = formatTimestamp;
 
   readonly filtered = computed(() => {
     const query = this.query().trim().toLowerCase();
-    const items = this.items();
+    const kind = this.kind();
+    const items = this.items().filter((row) => row.kind === kind);
     if (!query) return items;
-    return items.filter(
-      (row) =>
-        String(row.id).includes(query) ||
-        row.name.toLowerCase().includes(query) ||
-        this.kindLabel(row.kind).toLowerCase().includes(query),
-    );
+    return items.filter((row) => String(row.id).includes(query) || row.name.toLowerCase().includes(query));
   });
 
   constructor() {
@@ -118,8 +143,32 @@ export class KeitaroLaunchComponent {
     });
   }
 
-  kindLabel(kind: KeitaroCatalogItem['kind']): string {
-    return kind === 'landing' ? 'Лендинг' : 'Оффер';
+  tabLabel(kind: KeitaroTab): string {
+    return kind === 'landing' ? 'Лендинги' : 'Офферы';
+  }
+
+  emptyText(): string {
+    if (this.query().trim()) return 'Ничего не найдено.';
+    return this.kind() === 'landing' ? 'В каталоге нет лендингов.' : 'В каталоге нет офферов.';
+  }
+
+  selectTab(tab: KeitaroTab): void {
+    this.kind.set(tab);
+  }
+
+  onTabKey(event: KeyboardEvent, tab: KeitaroTab): void {
+    if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft' && event.key !== 'Home' && event.key !== 'End') {
+      return;
+    }
+    event.preventDefault();
+    const next =
+      event.key === 'Home' || event.key === 'ArrowLeft'
+        ? 'landing'
+        : event.key === 'End' || event.key === 'ArrowRight'
+          ? 'offer'
+          : tab;
+    this.selectTab(next);
+    queueMicrotask(() => document.getElementById(`kt-tab-${next}`)?.focus());
   }
 
   load(): void {
